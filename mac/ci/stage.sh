@@ -29,12 +29,16 @@ case "$1" in
     ;;
   save)
     mkdir -p "$RUNNER_TEMP/save"
-    tar -C build -cf - src | zstd -q -6 -T0 -o "$RUNNER_TEMP/save/src.tar.zst"
+    # pax keeps exact file times; without them the next turn starts over.
+    tar --format=pax -C build -cf - src | zstd -q -6 -T0 -o "$RUNNER_TEMP/save/src.tar.zst"
     ls -lh "$RUNNER_TEMP/save"; df -h /
     ;;
   load)
     mkdir -p build
     zstd -dc "$RUNNER_TEMP/save/src.tar.zst" | tar -C build -xf -
     rm "$RUNNER_TEMP/save/src.tar.zst"
+    (cd build/src && third_party/siso/cipd/siso fs export -C out/Default) > "$RUNNER_TEMP/state.json"
+    python3 ci/restore_times.py "$RUNNER_TEMP/state.json"
+    rm "$RUNNER_TEMP/state.json"
     ;;
 esac
