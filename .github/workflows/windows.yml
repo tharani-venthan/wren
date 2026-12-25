@@ -15,6 +15,7 @@ jobs:
     uses: ./.github/workflows/windows-turn.yml
     with:
       resume: false
+      turn_minutes: "20"
       try_minutes: ${{ inputs.try_minutes }}
   turn-2:
     needs: turn-1

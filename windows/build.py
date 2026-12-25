@@ -132,6 +132,9 @@ def main():
         timeout = int(_CI_STAGE_SECONDS - (int(time.time()) - args.ci))
         if int(os.environ.get('WREN_TRY_MINUTES') or 0):
             timeout = int(os.environ['WREN_TRY_MINUTES']) * 60
+        # A short first turn proves early that the next one can carry on from it.
+        if int(os.environ.get('WREN_TURN_MINUTES') or 0):
+            timeout = min(timeout, int(os.environ['WREN_TURN_MINUTES']) * 60)
         print(f"{timeout} seconds left for build")
 
     gn.autoninja(gn.RELEASE_TARGETS, args.thread_count, timeout)

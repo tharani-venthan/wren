@@ -4,6 +4,7 @@ on:
     inputs:
       resume: { type: boolean, default: true }
       try_minutes: { type: string, default: "0" }
+      turn_minutes: { type: string, default: "0" }
     outputs:
       status: { value: "${{ jobs.turn.outputs.status }}" }
 permissions:
@@ -17,6 +18,7 @@ jobs:
     env:
       WREN_TEST_BUILD: "1"
       WREN_TRY_MINUTES: ${{ inputs.try_minutes }}
+      WREN_TURN_MINUTES: ${{ inputs.turn_minutes }}
       PYTHONUTF8: "1"
     outputs:
       status: ${{ steps.build.outputs.status }}
@@ -36,13 +38,17 @@ jobs:
             $p = Start-Process "$env:RUNNER_TEMP\winsdksetup.exe" -ArgumentList '/quiet', '/norestart', '/features', '+' -Wait -PassThru
             if ($p.ExitCode -notin @(0, 3010)) { throw "Windows SDK setup failed: $($p.ExitCode)" }
           }
-          Copy-Item windows C:\wren -Recurse
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\save", C:\wren\build | Out-Null
+          # C: has about 24 GB free, which a build fills; D: has over 200 GB.
+          # Every turn must use the same folder, so there is no other choice of drive.
+          if (-not (Test-Path D:\) -or (Get-PSDrive D).Free -lt 100GB) { throw 'This machine has no roomy D: drive. Run the failed turn again.' }
+          Copy-Item windows D:\wren -Recurse
+          New-Item -ItemType Directory -Force D:\save, D:\tmp, D:\wren\build | Out-Null
+          "TMP=D:\tmp", "TEMP=D:\tmp" >> $env:GITHUB_ENV
           python -m pip install --quiet requests Pillow
           Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
       - if: inputs.resume
         uses: actions/download-artifact@v4
-        with: { name: windows-progress, path: "${{ runner.temp }}/save" }
+        with: { name: windows-progress, path: 'D:\save' }
       - if: inputs.resume
         run: windows/ci/stage.ps1 load
       - name: Build
@@ -54,32 +60,32 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-progress
-          path: ${{ runner.temp }}/save
+          path: D:\save
           overwrite: true
           compression-level: 0
           retention-days: 1
       - if: steps.build.outputs.status == 'finished'
         name: Make the installer
         run: |
-          Set-Location C:\wren
-          python package.py --cpu-arch 64bit --output-dir C:\ready
+          Set-Location D:\wren
+          python package.py --cpu-arch 64bit --output-dir D:\ready
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Remove-Item C:\ready\*-mini.exe
-          Get-ChildItem C:\ready -File | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)" } | Set-Content C:\ready\sha256.txt
-          Get-ChildItem C:\ready
+          Remove-Item D:\ready\*-mini.exe
+          Get-ChildItem D:\ready -File | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)" } | Set-Content D:\ready\sha256.txt
+          Get-ChildItem D:\ready
       # Kept even if the check after it fails, so the build isn't lost.
       - if: steps.build.outputs.status == 'finished'
         uses: actions/upload-artifact@v4
         with:
           name: Wren-windows
-          path: C:\ready
+          path: D:\ready
           compression-level: 0
           retention-days: 14
       - if: failure() && steps.build.outputs.status == 'finished'
         run: windows/ci/stage.ps1 save
       - if: failure() && steps.build.outputs.status == 'finished'
         uses: actions/upload-artifact@v4
-        with: { name: windows-progress, path: "${{ runner.temp }}/save", overwrite: true, compression-level: 0, retention-days: 3 }
+        with: { name: windows-progress, path: 'D:\save', overwrite: true, compression-level: 0, retention-days: 3 }
       - if: steps.build.outputs.status == 'finished'
         name: Install it and open it
-        run: windows/ci/try_installer.ps1 C:\ready
+        run: windows/ci/try_installer.ps1 D:\ready
