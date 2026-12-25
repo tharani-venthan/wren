@@ -12,7 +12,7 @@ switch ($Step) {
     Write-Host "$jobs at a time, $([Math]::Round($free, 1)) GB of memory free"
     python build.py --ci $env:WREN_JOB_START -j $jobs
     if ($LASTEXITCODE -eq 0) { 'status=finished' >> $env:GITHUB_OUTPUT }
-    elseif ($LASTEXITCODE -eq 42 -and [int]$env:WREN_TRY_MINUTES) { Write-Host 'practice run done' }
+    elseif ($LASTEXITCODE -eq 42 -and [int]("0" + $env:WREN_TRY_MINUTES)) { Write-Host 'practice run done' }
     elseif ($LASTEXITCODE -eq 42) { 'status=running' >> $env:GITHUB_OUTPUT }
     else { exit $LASTEXITCODE }
     exit 0

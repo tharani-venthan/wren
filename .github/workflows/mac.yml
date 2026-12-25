@@ -4,8 +4,8 @@ on:
     inputs:
       try_minutes:
         description: "Practice run: compile for this many minutes, then stop (0 = build it all)"
-        type: number
-        default: 0
+        type: string
+        default: "0"
 permissions:
   contents: read
 concurrency:

@@ -3,7 +3,7 @@ on:
   workflow_call:
     inputs:
       resume: { type: boolean, default: true }
-      try_minutes: { type: number, default: 0 }
+      try_minutes: { type: string, default: "0" }
     outputs:
       status: { value: "${{ jobs.turn.outputs.status }}" }
 permissions:
