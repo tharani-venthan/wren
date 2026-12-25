@@ -3,12 +3,14 @@ on:
   workflow_call:
     inputs:
       resume: { type: boolean, default: true }
+      from_run: { type: string, default: "" }
       try_minutes: { type: string, default: "0" }
       turn_minutes: { type: string, default: "0" }
     outputs:
       status: { value: "${{ jobs.turn.outputs.status }}" }
 permissions:
   contents: read
+  actions: read
 defaults:
   run: { shell: pwsh }
 jobs:
@@ -46,9 +48,12 @@ jobs:
           "TMP=D:\tmp", "TEMP=D:\tmp" >> $env:GITHUB_ENV
           python -m pip install --quiet requests Pillow
           Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
-      - if: inputs.resume
+      - if: inputs.resume && inputs.from_run == ''
         uses: actions/download-artifact@v4
         with: { name: windows-progress, path: 'D:\save' }
+      - if: inputs.resume && inputs.from_run != ''
+        uses: actions/download-artifact@v4
+        with: { name: windows-progress, path: 'D:\save', run-id: "${{ inputs.from_run }}", github-token: "${{ github.token }}" }
       - if: inputs.resume
         run: windows/ci/stage.ps1 load
       - name: Build
@@ -63,7 +68,7 @@ jobs:
           path: D:\save
           overwrite: true
           compression-level: 0
-          retention-days: 1
+          retention-days: 3
       - if: steps.build.outputs.status == 'finished'
         name: Make the installer
         run: |

@@ -6,16 +6,22 @@ on:
         description: "Practice run: compile for this many minutes, then stop (0 = build it all)"
         type: string
         default: "0"
+      continue_from:
+        description: "Carry on from an unfinished build: the number at the end of its web address"
+        type: string
+        default: ""
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: windows
 jobs:
   turn-1:
     uses: ./.github/workflows/windows-turn.yml
     with:
-      resume: false
-      turn_minutes: "20"
+      resume: ${{ inputs.continue_from != '' }}
+      from_run: ${{ inputs.continue_from }}
+      turn_minutes: ${{ inputs.continue_from == '' && '20' || '0' }}
       try_minutes: ${{ inputs.try_minutes }}
   turn-2:
     needs: turn-1

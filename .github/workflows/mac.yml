@@ -6,15 +6,21 @@ on:
         description: "Practice run: compile for this many minutes, then stop (0 = build it all)"
         type: string
         default: "0"
+      continue_from:
+        description: "Carry on from an unfinished build: the number at the end of its web address"
+        type: string
+        default: ""
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: mac
 jobs:
   turn-1:
     uses: ./.github/workflows/mac-turn.yml
     with:
-      resume: false
+      resume: ${{ inputs.continue_from != '' }}
+      from_run: ${{ inputs.continue_from }}
       try_minutes: ${{ inputs.try_minutes }}
   turn-2:
     needs: turn-1
@@ -49,5 +55,25 @@ jobs:
   turn-8:
     needs: turn-7
     if: needs.turn-7.outputs.status == 'running'
+    uses: ./.github/workflows/mac-turn.yml
+    with: { resume: true }
+  turn-9:
+    needs: turn-8
+    if: needs.turn-8.outputs.status == 'running'
+    uses: ./.github/workflows/mac-turn.yml
+    with: { resume: true }
+  turn-10:
+    needs: turn-9
+    if: needs.turn-9.outputs.status == 'running'
+    uses: ./.github/workflows/mac-turn.yml
+    with: { resume: true }
+  turn-11:
+    needs: turn-10
+    if: needs.turn-10.outputs.status == 'running'
+    uses: ./.github/workflows/mac-turn.yml
+    with: { resume: true }
+  turn-12:
+    needs: turn-11
+    if: needs.turn-11.outputs.status == 'running'
     uses: ./.github/workflows/mac-turn.yml
     with: { resume: true }

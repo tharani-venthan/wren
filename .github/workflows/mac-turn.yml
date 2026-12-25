@@ -3,11 +3,13 @@ on:
   workflow_call:
     inputs:
       resume: { type: boolean, default: true }
+      from_run: { type: string, default: "" }
       try_minutes: { type: string, default: "0" }
     outputs:
       status: { value: "${{ jobs.turn.outputs.status }}" }
 permissions:
   contents: read
+  actions: read
 defaults:
   run: { shell: bash }
 jobs:
@@ -42,9 +44,12 @@ jobs:
       - if: ${{ !inputs.resume }}
         name: Get the source and put Wren's changes on it
         run: mac/ci/stage.sh prepare
-      - if: inputs.resume
+      - if: inputs.resume && inputs.from_run == ''
         uses: actions/download-artifact@v4
         with: { name: mac-progress, path: "${{ runner.temp }}/save" }
+      - if: inputs.resume && inputs.from_run != ''
+        uses: actions/download-artifact@v4
+        with: { name: mac-progress, path: "${{ runner.temp }}/save", run-id: "${{ inputs.from_run }}", github-token: "${{ github.token }}" }
       - if: inputs.resume
         run: mac/ci/stage.sh load
       - name: Build
@@ -59,7 +64,7 @@ jobs:
           path: ${{ runner.temp }}/save
           overwrite: true
           compression-level: 0
-          retention-days: 1
+          retention-days: 3
       - if: steps.build.outputs.status == 'finished'
         name: Test the app and make the disk image
         run: mac/ci/package.sh "$PWD/mac/build/src/out/Default" "$PWD/ready"
