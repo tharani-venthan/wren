@@ -1,0 +1,470 @@
+--- a/chrome/browser/ui/views/tabs/tab_slot_controller.h
++++ b/chrome/browser/ui/views/tabs/tab_slot_controller.h
+@@ -234,6 +234,13 @@
+   // implementation.
+   virtual bool IsGroupCollapsed(const tab_groups::TabGroupId& group) const = 0;
+ 
++  // Wren tab stacks: whether `group` shows as a stack (see
++  // WrenTabStackBar), and asks its entry in the tab row to redraw.
++  virtual bool IsGroupStacked(const tab_groups::TabGroupId& group) const {
++    return false;
++  }
++  virtual void RefreshStackHeader(const tab_groups::TabGroupId& group) {}
++
+   // Returns the currently focused tab group ID, if any.
+   virtual std::optional<tab_groups::TabGroupId> GetFocusedGroup() const = 0;
+ 
+--- a/chrome/browser/ui/views/tabs/tab.cc
++++ b/chrome/browser/ui/views/tabs/tab.cc
+@@ -1584,6 +1584,12 @@
+   // so screen readers are in sync with the hover card. Skips updating
+   // other visual UI elements (title, favicon, alert buttons) because those
+   // states usually do not change when memory is updated.
++  // Wren: a stack's entry in the tab row shows its current tab's title and
++  // icon, so keep it up to date.
++  if (group().has_value() && controller_->IsGroupStacked(group().value())) {
++    controller_->RefreshStackHeader(group().value());
++  }
++
+   if (tab_change_type == TabChangeType::kResourceUsageOnly) {
+     if (IsActive() || HasFocus()) {
+       UpdateAccessibleName();
+--- a/chrome/browser/ui/views/tabs/tab_group_header.h
++++ b/chrome/browser/ui/views/tabs/tab_group_header.h
+@@ -46,6 +46,10 @@
+ // View for tab group headers in the tab strip, which are markers of group
+ // boundaries. There is one header for each group, which is included in the tab
+ // strip flow and positioned left of the leftmost tab in the group.
++namespace tabs {
++class TabInterface;
++}  // namespace tabs
++
+ class TabGroupHeader : public TabSlotView,
+                        public views::ContextMenuController,
+                        public views::ViewObserver,
+@@ -120,6 +124,12 @@
+   }
+ 
+  private:
++  // Wren tab stacks: draws the header as a tab, with the icon and title of
++  // the stack's current tab and a count badge, as in Vivaldi.
++  void CreateHeaderAsStack();
++  // The stack's active tab, or else the one used most recently.
++  tabs::TabInterface* GetStackCurrentTab() const;
++
+   friend class TabGroupEditorBubbleViewDialogBrowserTest;
+   FRIEND_TEST_ALL_PREFIXES(TabStripSaveBrowsertest, AttentionIndicatorIsShown);
+ 
+@@ -177,6 +187,10 @@
+   // needs_attention_ set to true.
+   const raw_ptr<views::ImageView> attention_indicator_;
+ 
++  // Wren tab stacks: the tab count badge, shown when the group is a stack.
++  raw_ptr<views::Label> wren_stack_count_ = nullptr;
++  bool wren_stacked_ = false;
++
+   const raw_ref<const TabGroupStyleViews> group_style_;
+   const raw_ptr<const TabStyle> tab_style_;
+ 
+--- a/chrome/browser/ui/views/tabs/tab_group_header.cc
++++ b/chrome/browser/ui/views/tabs/tab_group_header.cc
+@@ -3,6 +3,12 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/tabs/tab_group_header.h"
++#include "content/public/browser/web_contents.h"
++#include "components/tabs/public/tab_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/tab_group_model.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
++#include "base/strings/string_number_conversions.h"
+ 
+ #include <memory>
+ #include <string>
+@@ -196,6 +202,14 @@
+       is_collapsed_(tab_slot_controller_->IsGroupCollapsed(group)),
+       editor_bubble_tracker_(tabs::VerticalTabStripStateController::From(
+           tab_slot_controller_->GetBrowserWindowInterface())) {
++  wren_stack_count_ =
++      title_chip_->AddChildView(std::make_unique<views::Label>());
++  wren_stack_count_->SetVisible(false);
++  wren_stack_count_->SetSubpixelRenderingEnabled(false);
++  // Its own background is the badge colour; don't adjust against another.
++  wren_stack_count_->SetAutoColorReadabilityEnabled(false);
++  wren_stack_count_->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++
+   editor_bubble_opened_subscription_ =
+       editor_bubble_tracker_.RegisterOnBubbleOpened(
+           base::BindRepeating(&TabSlotController::NotifyTabstripBubbleOpened,
+@@ -576,6 +590,18 @@
+     }
+     color_ = tab_slot_controller_->GetPaintedGroupColor(
+         tab_slot_controller_->GetGroupColorId(tab_group_id));
++  }
++  // Wren: a stack is named after its group, or else after its current tab.
++  wren_stacked_ =
++      !is_ephemeral_ && tab_slot_controller_->IsGroupStacked(tab_group_id);
++  if (wren_stacked_) {
++    const std::u16string custom_title =
++        tab_slot_controller_->GetGroupTitle(tab_group_id);
++    tabs::TabInterface* current = GetStackCurrentTab();
++    TabUIHelper* helper = current ? TabUIHelper::From(current) : nullptr;
++    group_title_ = !custom_title.empty()
++                       ? custom_title
++                       : (helper ? helper->GetTitle() : group_title_);
+   }
+   should_show_header_icon_ = ShouldShowHeaderIcon();
+ 
+@@ -602,7 +628,10 @@
+   UpdateTitleView();
+   UpdateSyncIconView();
+   UpdateAttentionIndicatorView();
+-  if (group_title_.empty()) {
++  wren_stack_count_->SetVisible(false);
++  if (wren_stacked_) {
++    CreateHeaderAsStack();
++  } else if (group_title_.empty()) {
+     CreateHeaderWithoutTitle();
+   } else {
+     CreateHeaderWithTitle();
+@@ -824,9 +853,123 @@
+   } else {
+     sync_icon_->SetBounds(0, 0, 0, 0);
+     attention_indicator_->SetBounds(0, 0, 0, 0);
++  }
++}
++
++tabs::TabInterface* TabGroupHeader::GetStackCurrentTab() const {
++  BrowserWindowInterface* browser =
++      tab_slot_controller_->GetBrowserWindowInterface();
++  if (!browser || !group().has_value()) {
++    return nullptr;
+   }
++  TabStripModel* model = browser->GetTabStripModel();
++  const TabGroup* tab_group =
++      model->group_model()->GetTabGroup(group().value());
++  if (!tab_group) {
++    return nullptr;
++  }
++  const gfx::Range range = tab_group->ListTabs();
++  const int active = model->active_index();
++  if (active >= static_cast<int>(range.start()) &&
++      active < static_cast<int>(range.end())) {
++    return model->GetTabAtIndex(active);
++  }
++  tabs::TabInterface* latest = nullptr;
++  base::TimeTicks latest_time;
++  for (uint32_t i = range.start(); i < range.end(); ++i) {
++    tabs::TabInterface* tab = model->GetTabAtIndex(static_cast<int>(i));
++    const base::TimeTicks used = tab->GetContents()->GetLastActiveTimeTicks();
++    if (!latest || used > latest_time) {
++      latest = tab;
++      latest_time = used;
++    }
++  }
++  return latest;
+ }
+ 
++void TabGroupHeader::CreateHeaderAsStack() {
++  BrowserWindowInterface* browser =
++      tab_slot_controller_->GetBrowserWindowInterface();
++  TabStripModel* model = browser ? browser->GetTabStripModel() : nullptr;
++  const TabGroup* tab_group =
++      model ? model->group_model()->GetTabGroup(group().value()) : nullptr;
++  const gfx::Range range = tab_group ? tab_group->ListTabs() : gfx::Range();
++  const int active = model ? model->active_index() : -1;
++  const bool is_active = active >= static_cast<int>(range.start()) &&
++                         active < static_cast<int>(range.end());
++  const bool frame_active = GetWidget() && GetWidget()->ShouldPaintAsActive();
++  const ui::ColorProvider* colors = GetColorProvider();
++
++  // Sized and placed like a tab.
++  const int width = tab_style_->GetStandardWidth(/*is_split=*/false) -
++                    tab_style_->GetTabOverlap();
++  const int tab_height = GetLayoutConstant(LayoutConstant::kTabHeight);
++  const int chip_height = std::max(GetChipHeight(), tab_height - 4);
++  const int chip_y =
++      std::max(0, (std::max(height(), tab_height) - chip_height) / 2);
++  const gfx::Point origin = TabGroupStyle::GetTitleChipOffset(std::nullopt);
++  title_chip_->SetBounds(origin.x(), chip_y, width, chip_height);
++  if (is_active) {
++    title_chip_->SetBackground(views::CreateRoundedRectBackground(
++        frame_active ? kColorTabBackgroundActiveFrameActive
++                     : kColorTabBackgroundActiveFrameInactive,
++        8.0f));
++  } else {
++    title_chip_->SetBackground(nullptr);
++  }
++
++  constexpr int kPadding = 10;
++  constexpr int kIconSize = 16;
++  constexpr int kGap = 6;
++
++  // The current tab's icon, in the place the sync icon would use.
++  tabs::TabInterface* current = GetStackCurrentTab();
++  if (TabUIHelper* helper = current ? TabUIHelper::From(current) : nullptr) {
++    sync_icon_->SetImage(helper->GetFavicon());
++  }
++  sync_icon_->SetImageSize(gfx::Size(kIconSize, kIconSize));
++  sync_icon_->SetBounds(kPadding, (chip_height - kIconSize) / 2, kIconSize,
++                        kIconSize);
++  sync_icon_->SetVisible(true);
++  attention_indicator_->SetVisible(false);
++
++  // Count badge in the stack's colour.
++  wren_stack_count_->SetText(
++      base::NumberToString16(static_cast<int>(range.length())));
++  wren_stack_count_->SetBackground(
++      views::CreateRoundedRectBackground(color_, 8.0f));
++  wren_stack_count_->SetEnabledColor(color_utils::IsDark(color_)
++                                         ? SK_ColorWHITE
++                                         : SkColorSetRGB(0x1F, 0x1F, 0x1F));
++  const int badge_height = 16;
++  const int badge_width = std::max(
++      18, wren_stack_count_->GetPreferredSize().width() + 10);
++  wren_stack_count_->SetBounds(width - kPadding - badge_width,
++                               (chip_height - badge_height) / 2, badge_width,
++                               badge_height);
++  wren_stack_count_->SetVisible(true);
++
++  // Title between the icon and the badge.
++  const int title_x = kPadding + kIconSize + kGap;
++  title_->SetSubpixelRenderingEnabled(false);
++  title_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++  title_->SetElideBehavior(gfx::ELIDE_TAIL);
++  title_->SetBounds(
++      title_x, 0, std::max(0, width - kPadding - badge_width - kGap - title_x),
++      chip_height);
++  if (colors) {
++    ui::ColorId text_color;
++    if (is_active) {
++      text_color = frame_active ? kColorTabForegroundActiveFrameActive
++                                : kColorTabForegroundActiveFrameInactive;
++    } else {
++      text_color = frame_active ? kColorTabForegroundInactiveFrameActive
++                                : kColorTabForegroundInactiveFrameInactive;
++    }
++    title_->SetEnabledColor(colors->GetColor(text_color));
++  }
++}
++
+ void TabGroupHeader::CreateHeaderWithTitle() {
+   // TODO(crbug.com/40893761): The math of the layout in this function is done
+   // arithmetically and can be hard to understand. This should instead be done
+--- a/chrome/browser/ui/views/tabs/tab_strip.h
++++ b/chrome/browser/ui/views/tabs/tab_strip.h
+@@ -252,6 +252,7 @@
+   // TabContainerController AND TabSlotController:
+   bool IsGroupCollapsed(const tab_groups::TabGroupId& group) const override;
+   bool IsGroupStacked(const tab_groups::TabGroupId& group) const override;
++  void RefreshStackHeader(const tab_groups::TabGroupId& group) override;
+ 
+   // TabSlotController:
+   ui::ListSelectionModel GetSelectionModel() const override;
+--- a/chrome/browser/ui/views/tabs/tab_strip.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip.cc
+@@ -41,6 +41,7 @@
+ #include "chrome/browser/ui/tabs/new_tab_grouping_user_data.h"
+ #include "chrome/browser/ui/tabs/tab_enums.h"
+ #include "chrome/browser/ui/tabs/tab_group_theme.h"
++#include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+ #include "chrome/browser/ui/tabs/tab_types.h"
+@@ -1596,6 +1597,17 @@
+ 
+   selected_tabs_ = new_selection;
+ 
++  // Wren: stack entries show their current tab and whether they are active.
++  if (GetBrowserWindowInterface() &&
++      WrenTabStackBar::StacksEnabled(GetBrowserWindowInterface())) {
++    for (const tab_groups::TabGroupId& id : GetBrowserWindowInterface()
++                                                ->GetTabStripModel()
++                                                ->group_model()
++                                                ->ListTabGroups()) {
++      RefreshStackHeader(id);
++    }
++  }
++
+   UpdateHoverCard(nullptr, HoverCardUpdateType::kSelectionChanged);
+ 
+   // Notify all tabs whose selected state changed.
+@@ -1740,6 +1752,12 @@
+ 
+ bool TabStrip::IsGroupStacked(const tab_groups::TabGroupId& group) const {
+   return WrenTabStackBar::StacksEnabled(GetBrowserWindowInterface());
++}
++
++void TabStrip::RefreshStackHeader(const tab_groups::TabGroupId& group) {
++  if (TabGroupHeader* header = group_header(group)) {
++    header->VisualsChanged();
++  }
+ }
+ 
+ std::optional<tab_groups::TabGroupId> TabStrip::GetFocusedGroup() const {
+@@ -1913,16 +1931,33 @@
+ void TabStrip::ToggleTabGroupCollapsedState(
+     const tab_groups::TabGroupId group,
+     ToggleTabGroupCollapsedStateOrigin origin) {
+-  // Wren: with stacks, clicking a stack opens it (shows its first tab, and
+-  // with it the stack bar) instead of collapsing it.
+-  if (IsGroupStacked(group)) {
+-    TabStripModel* model = GetBrowserWindowInterface()->GetTabStripModel();
+-    const std::optional<int> first = controller_->GetFirstTabInGroup(group);
++  // Wren: with stacks, clicking a stack opens it, at the tab last used in
++  // it, as in Vivaldi, instead of collapsing it. Automatic toggles (menus,
++  // selection) keep their usual meaning.
++  if (IsGroupStacked(group) &&
++      (origin == ToggleTabGroupCollapsedStateOrigin::kMouse ||
++       origin == ToggleTabGroupCollapsedStateOrigin::kKeyboard ||
++       origin == ToggleTabGroupCollapsedStateOrigin::kGesture)) {
++    TabStripModel* model = GetBrowserWindowInterface()->GetTabStripModel();
+     const std::optional<int> active = controller_->GetActiveIndex();
+-    if (first && !(active && model->GetTabGroupForTab(*active) == group)) {
+-      model->ActivateTabAt(
+-          *first, TabStripUserGestureDetails(
+-                      TabStripUserGestureDetails::GestureType::kMouse));
++    if (!(active && model->GetTabGroupForTab(*active) == group)) {
++      const gfx::Range range =
++          model->group_model()->GetTabGroup(group)->ListTabs();
++      int target = static_cast<int>(range.start());
++      base::TimeTicks latest;
++      for (uint32_t i = range.start(); i < range.end(); ++i) {
++        const base::TimeTicks used =
++            model->GetWebContentsAt(i)->GetLastActiveTimeTicks();
++        if (used > latest) {
++          latest = used;
++          target = static_cast<int>(i);
++        }
++      }
++      if (!range.is_empty()) {
++        model->ActivateTabAt(
++            target, TabStripUserGestureDetails(
++                        TabStripUserGestureDetails::GestureType::kMouse));
++      }
+     }
+     return;
+   }
+--- a/chrome/browser/ui/views/frame/wren_tab_stack_bar.h
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.h
+@@ -60,6 +60,7 @@
+                       TabChangeType change_type) override;
+ 
+   // views::View:
++  void OnThemeChanged() override;
+   gfx::Size CalculatePreferredSize(
+       const views::SizeBounds& available_size) const override;
+ 
+--- a/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
+@@ -24,6 +24,7 @@
+ #include "ui/events/event.h"
+ #include "ui/events/event_constants.h"
+ #include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
+ #include "ui/views/background.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/layout/box_layout.h"
+@@ -112,6 +113,11 @@
+   }
+ }
+ 
++void WrenTabStackBar::OnThemeChanged() {
++  views::View::OnThemeChanged();
++  Rebuild();  // Text colours come from the theme.
++}
++
+ gfx::Size WrenTabStackBar::CalculatePreferredSize(
+     const views::SizeBounds& available_size) const {
+   return gfx::Size(0, ShouldShow() ? kBarHeight : 0);
+@@ -151,14 +157,23 @@
+       button->SetMaxSize(gfx::Size(kButtonMaxWidth, kButtonHeight));
+       button->SetBorder(nullptr);
+       button->SetImageLabelSpacing(6);
+-      // Text in the tab colours, readable on the bar and on the active pill.
+-      if (static_cast<int>(i) == active) {
++      // Text in the tab colours, readable on the bar and on the active pill,
++      // set for every button state so nothing falls back to a dimmed default.
++      const bool is_active = static_cast<int>(i) == active;
++      if (is_active) {
+         button->SetBackground(views::CreateRoundedRectBackground(
+             kColorTabBackgroundActiveFrameActive, kButtonRadius));
+-        button->SetEnabledTextColors(kColorTabForegroundActiveFrameActive);
+-      } else {
+-        button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
+       }
++      if (const ui::ColorProvider* colors = GetColorProvider()) {
++        const SkColor text = colors->GetColor(
++            is_active ? kColorTabForegroundActiveFrameActive
++                      : kColorTabForegroundInactiveFrameActive);
++        for (views::Button::ButtonState state :
++             {views::Button::STATE_NORMAL, views::Button::STATE_HOVERED,
++              views::Button::STATE_PRESSED, views::Button::STATE_DISABLED}) {
++          button->SetTextColor(state, text);
++        }
++      }
+       AddChildView(std::move(button));
+     }
+   }
+--- a/chrome/browser/ui/views/tabs/tab_container.cc
++++ b/chrome/browser/ui/views/tabs/tab_container.cc
+@@ -820,9 +820,12 @@
+     // Collapsed tabs disappear once they've reached their minimum size. This
+     // is different than very small non-collapsed tabs, because in that case
+     // the tab (and its favicon) must still be visible.
++    // Wren: stacked tabs are shown by their stack, so hide them like
++    // collapsed ones; otherwise the active one leaves a sliver behind.
+     const bool is_collapsed_by_group =
+         current_group.has_value() &&
+-        controller_->IsGroupCollapsed(current_group.value());
++        (controller_->IsGroupCollapsed(current_group.value()) ||
++         controller_->IsGroupStacked(current_group.value()));
+ 
+     const bool is_collapsed =
+         (is_collapsed_by_group || is_collapsed_by_focus_mode) &&
+--- a/components/saved_tab_groups/public/pref_names.cc
++++ b/components/saved_tab_groups/public/pref_names.cc
+@@ -32,8 +32,10 @@
+       prefs::kStopShowingTabGroupConfirmationOnTabClose, false);
+ #endif  // BUILDFLAG(IS_ANDROID)
+ 
++  // Wren: new groups (tab stacks) stay out of the bookmarks bar, as in
++  // Vivaldi. They can still be pinned there by hand.
+   registry->RegisterBooleanPref(
+-      kAutoPinNewTabGroups, true,
++      kAutoPinNewTabGroups, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+ 
+   registry->RegisterBooleanPref(prefs::kSavedTabGroupSpecificsToDataMigration,
+--- a/components/bookmarks/browser/bookmark_utils.cc
++++ b/components/bookmarks/browser/bookmark_utils.cc
+@@ -463,8 +463,10 @@
+   registry->RegisterBooleanPref(
+       prefs::kShowAppsShortcutInBookmarkBar, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
++  // Wren: tab groups are stacks in the tab row, so they stay out of the
++  // bookmarks bar by default.
+   registry->RegisterBooleanPref(
+-      prefs::kShowTabGroupsInBookmarkBar, true,
++      prefs::kShowTabGroupsInBookmarkBar, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterBooleanPref(
+       prefs::kShowManagedBookmarksInBookmarkBar, true,
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -1010,11 +1010,10 @@
+       tabstrip_bounds =
+           SlideBoundsFromTop(tabstrip_bounds, zen.top_chrome_ratio);
+       if (tabstrip_bounds.height() > 0) {
+-        const int default_tabstrip_toolbar_overlap =
+-            ScaleExtent(GetLayoutConstant(LayoutConstant::kHeliumBasePadding),
+-                        zen.top_chrome_ratio);
+-        params.SetTop(tabstrip_bounds.bottom() -
+-                      default_tabstrip_toolbar_overlap);
++        // Wren: the toolbar starts below the tab row rather than overlapping
++        // it. With floating tabs the overlap only showed as a raised strip of
++        // toolbar under the window buttons, touching the first tab.
++        params.SetTop(tabstrip_bounds.bottom());
+       }
+       needs_exclusion = false;
+     }

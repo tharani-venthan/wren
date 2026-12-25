@@ -1,0 +1,658 @@
+--- a/chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome.mojom
++++ b/chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome.mojom
+@@ -6,6 +6,7 @@
+ 
+ import "components/ntp_tiles/tile_type.mojom";
+ import "mojo/public/mojom/base/token.mojom";
++import "mojo/public/mojom/base/values.mojom";
+ import "skia/public/mojom/skcolor.mojom";
+ import "url/mojom/url.mojom";
+ 
+@@ -233,6 +234,14 @@
+ 
+   // Triggers a call to |CustomizeChromePage.SetFooterSettings()|.
+   UpdateFooterSettings();
++
++  // Wren: the panel shows Wren's own theme instead of Chrome's colours.
++  // Reads the wren.theme.* settings the panel offers, keyed by pref name.
++  GetWrenTheme() => (mojo_base.mojom.DictionaryValue prefs);
++  // Changes one of those settings. Other pref names are ignored.
++  SetWrenThemePref(string key, mojo_base.mojom.Value value);
++  // Opens Wren's full theme settings in a tab.
++  OpenWrenThemeSettings();
+ };
+ 
+ // WebUI-side handler for requests from the browser.
+@@ -266,4 +275,7 @@
+   // Sets the name and description of the system that manages the new tab page,
+   // if there is one. If not, empty strings should be provided.
+   NtpManagedByNameUpdated(string name, string description);
++
++  // Wren: the theme settings changed, here or in Settings.
++  WrenThemeChanged(mojo_base.mojom.DictionaryValue prefs);
+ };
+--- a/chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_page_handler.h
++++ b/chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_page_handler.h
+@@ -149,6 +149,9 @@
+   void UpdateToolChipsSettings() override;
+   void SetFooterVisible(bool visible) override;
+   void UpdateFooterSettings() override;
++  void GetWrenTheme(GetWrenThemeCallback callback) override;
++  void SetWrenThemePref(const std::string& key, base::Value value) override;
++  void OpenWrenThemeSettings() override;
+   void SetModulesVisible(bool visible) override;
+   void SetModuleDisabled(const std::string& module_id, bool disabled) override;
+   void UpdateModulesSettings() override;
+@@ -231,6 +234,8 @@
+   PrefChangeRegistrar browser_pref_change_registrar_;
+ #endif
+   PrefChangeRegistrar pref_change_registrar_;
++  // Wren: tells the page when the Wren theme changes.
++  PrefChangeRegistrar wren_theme_registrar_;
+   base::ScopedObservation<ui::NativeTheme, ui::NativeThemeObserver>
+       native_theme_observation_{this};
+   base::ScopedObservation<ThemeService, ThemeServiceObserver>
+--- a/chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_page_handler.cc
++++ b/chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_page_handler.cc
+@@ -81,6 +81,30 @@
+   Navigate(&navigate_params);
+ }
+ 
++// Wren: the theme settings the panel shows and may change.
++constexpr const char* kWrenThemePrefs[] = {
++    "wren.theme.enabled",
++    "wren.theme.background",
++    "wren.theme.foreground",
++    "wren.theme.highlight",
++    "wren.theme.accent",
++    "wren.theme.coloring_mode",
++    "wren.theme.accent_from_page",
++    "wren.theme.accent_saturation_limit",
++    "wren.theme.contrast",
++    "wren.theme.corner_radius",
++};
++
++base::DictValue WrenThemePrefsToDict(PrefService* prefs) {
++  base::DictValue dict;
++  for (const char* key : kWrenThemePrefs) {
++    if (const PrefService::Preference* pref = prefs->FindPreference(key)) {
++      dict.Set(key, pref->GetValue()->Clone());
++    }
++  }
++  return dict;
++}
++
+ }  // namespace
+ 
+ // static
+@@ -185,9 +209,45 @@
+ 
+   if (template_url_service_) {
+     template_url_service_->AddObserver(this);
++  }
++
++  // Wren: keep the panel's theme section in step with Settings.
++  wren_theme_registrar_.Init(profile_->GetPrefs());
++  for (const char* key : kWrenThemePrefs) {
++    if (profile_->GetPrefs()->FindPreference(key)) {
++      wren_theme_registrar_.Add(
++          key, base::BindRepeating(
++                   [](CustomizeChromePageHandler* handler) {
++                     handler->page_->WrenThemeChanged(
++                         WrenThemePrefsToDict(handler->profile_->GetPrefs()));
++                   },
++                   base::Unretained(this)));
++    }
+   }
+ }
+ 
++void CustomizeChromePageHandler::GetWrenTheme(GetWrenThemeCallback callback) {
++  std::move(callback).Run(WrenThemePrefsToDict(profile_->GetPrefs()));
++}
++
++void CustomizeChromePageHandler::SetWrenThemePref(const std::string& key,
++                                                  base::Value value) {
++  if (std::ranges::find(kWrenThemePrefs, key) == std::end(kWrenThemePrefs)) {
++    return;
++  }
++  PrefService* prefs = profile_->GetPrefs();
++  const PrefService::Preference* pref = prefs->FindPreference(key);
++  // The page sends numbers as integers; keep each setting's own type.
++  if (!pref || pref->GetType() != value.type()) {
++    return;
++  }
++  prefs->Set(key, value);
++}
++
++void CustomizeChromePageHandler::OpenWrenThemeSettings() {
++  OpenWebPage(profile_, GURL("chrome://settings/appearance"));
++}
++
+ CustomizeChromePageHandler::~CustomizeChromePageHandler() {
+   if (ntp_background_service_) {
+     ntp_background_service_->RemoveObserver(this);
+--- a/chrome/browser/resources/side_panel/customize_chrome/BUILD.gn
++++ b/chrome/browser/resources/side_panel/customize_chrome/BUILD.gn
+@@ -50,6 +50,8 @@
+     "wallpaper_search/wallpaper_search_tile.html.ts",
+     "wallpaper_search/wallpaper_search_tile.ts",
+     "window_proxy.ts",
++    "wren_theme.html.ts",
++    "wren_theme.ts",
+   ]
+ 
+   css_files = [
+@@ -70,6 +72,7 @@
+     "wallpaper_search/combobox/customize_chrome_combobox.css",
+     "wallpaper_search/wallpaper_search.css",
+     "wallpaper_search/wallpaper_search_tile.css",
++    "wren_theme.css",
+   ]
+ 
+   mojo_files_deps = [
+--- a/chrome/browser/resources/side_panel/customize_chrome/app.html.ts
++++ b/chrome/browser/resources/side_panel/customize_chrome/app.html.ts
+@@ -12,8 +12,17 @@
+     class="sp-scroller sp-scroller-top-of-page sp-scroller-bottom-of-page"
+     selected="${this.page_}" attr-for-selected="page-name">
+   <div page-name="overview" id="overviewPage">
+-    <div id="appearance" class="section sp-card">
++    <!-- Wren: Wren's own theme, in place of Chrome's colours. -->
++    <div id="wrenTheme" class="section sp-card">
+       <sp-heading hide-back-button class="separator">
++        <h2 slot="heading">Theme</h2>
++      </sp-heading>
++      <customize-chrome-wren-theme></customize-chrome-wren-theme>
++    </div>
++    <!-- Wren: Chrome's colour picker and toolbar editor stay hidden; the code
++         that scrolls to and focuses them still finds them. -->
++    <div id="appearance" class="section sp-card" hidden>
++      <sp-heading hide-back-button class="separator">
+         <h2 slot="heading">$i18n{appearanceHeader}</h2>
+       </sp-heading>
+       <customize-chrome-appearance @edit-theme-click="${this.onEditThemeClick_}"
+@@ -21,9 +30,9 @@
+           id="appearanceElement">
+       </customize-chrome-appearance>
+     </div>
+-    <hr class="sp-cards-separator">
++    <hr class="sp-cards-separator" hidden>
+     ${this.toolbarCustomizationEnabled_ ? html`
+-      <cr-button id="toolbarButton" class="section sp-card"
++      <cr-button id="toolbarButton" class="section sp-card" hidden
+           @click="${this.onToolbarCustomizationButtonClick_}">
+         <sp-heading hide-back-button id="toolbar-customization-heading">
+           <h2 slot="heading" id="toolbar-customization-inner-heading"
+--- a/chrome/browser/resources/side_panel/customize_chrome/app.ts
++++ b/chrome/browser/resources/side_panel/customize_chrome/app.ts
+@@ -18,6 +18,7 @@
+ import './shortcuts.js';
+ import './themes.js';
+ import './wallpaper_search/wallpaper_search.js';
++import './wren_theme.js';
+ 
+ import {ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
+ import {HelpBubbleMixinLit} from 'chrome://resources/cr_components/help_bubble/help_bubble_mixin_lit.js';
+@@ -36,7 +37,7 @@
+ 
+ const SECTION_TO_SELECTOR = {
+   [CustomizeChromeSection.kUnspecified]: '',
+-  [CustomizeChromeSection.kAppearance]: '#appearance',
++  [CustomizeChromeSection.kAppearance]: '#wrenTheme',
+   [CustomizeChromeSection.kShortcuts]: '#shortcuts',
+   [CustomizeChromeSection.kModules]: '#modules',
+   [CustomizeChromeSection.kFooter]: '#footer',
+--- a/chrome/browser/resources/side_panel/customize_chrome/app.css
++++ b/chrome/browser/resources/side_panel/customize_chrome/app.css
+@@ -128,3 +128,11 @@
+     --cr-icon-image: url(icons/productivity.svg);
+   }
+ }
++
++/* Wren: Chrome's colour picker and toolbar editor stay in the page but are
++ * not shown; the Wren theme section takes their place. */
++#appearance[hidden],
++#toolbarButton[hidden],
++hr[hidden] {
++  display: none !important;
++}
+--- /dev/null
++++ b/chrome/browser/resources/side_panel/customize_chrome/wren_theme.ts
+@@ -0,0 +1,251 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Wren: the Customise panel's theme section. It shows Wren's own theme (the
++// one in Settings > Appearance) in place of Chrome's colour picker.
++
++import 'chrome://resources/cr_elements/cr_button/cr_button.js';
++import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
++
++import {assert} from 'chrome://resources/js/assert.js';
++import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++import type {DictionaryValue, Value} from 'chrome://resources/mojo/mojo/public/mojom/base/values.mojom-webui.js';
++
++import type {BrowserProxy} from './customize_chrome.mojom-webui.js';
++import {browserProxyFactory} from './customize_chrome.mojom-webui.js';
++import {getCss} from './wren_theme.css.js';
++import {getHtml} from './wren_theme.html.js';
++
++type ThemeValue = string|number|boolean;
++
++export interface WrenThemePreset {
++  name: string;
++  values: Record<string, ThemeValue>;
++}
++
++// The same presets as Settings > Appearance > Theme
++// (settings/appearance_page/appearance_layout_page.ts); keep the two lists
++// in step.
++export const WREN_THEME_PRESETS: WrenThemePreset[] = [
++  {
++    name: 'Dark-Side',
++    values: {
++      'wren.theme.background': '#242424',
++      'wren.theme.foreground': '#ffffff',
++      'wren.theme.highlight': '#006ed7',
++      'wren.theme.accent': '#c91616',
++      'wren.theme.coloring_mode': 2,
++      'wren.theme.accent_from_page': true,
++      'wren.theme.accent_saturation_limit': 100,
++      'wren.theme.contrast': 5,
++    },
++  },
++  {
++    name: 'Eurasian Wren',
++    values: {
++      'wren.theme.background': '#faf6f0',
++      'wren.theme.foreground': '#2e2418',
++      'wren.theme.highlight': '#9a5b2e',
++      'wren.theme.accent': '#e9dfd2',
++      'wren.theme.coloring_mode': 0,
++      'wren.theme.accent_from_page': false,
++      'wren.theme.accent_saturation_limit': 100,
++      'wren.theme.contrast': 1,
++    },
++  },
++  {
++    name: 'Cactus Wren',
++    values: {
++      'wren.theme.background': '#f7f0e4',
++      'wren.theme.foreground': '#2a241c',
++      'wren.theme.highlight': '#b4532a',
++      'wren.theme.accent': '#6b5640',
++      'wren.theme.coloring_mode': 1,
++      'wren.theme.accent_from_page': false,
++      'wren.theme.accent_saturation_limit': 100,
++      'wren.theme.contrast': 2,
++    },
++  },
++  {
++    name: 'Dusk Wren',
++    values: {
++      'wren.theme.background': '#201a15',
++      'wren.theme.foreground': '#f3ebe2',
++      'wren.theme.highlight': '#d39a63',
++      'wren.theme.accent': '#15110e',
++      'wren.theme.coloring_mode': 0,
++      'wren.theme.accent_from_page': false,
++      'wren.theme.accent_saturation_limit': 100,
++      'wren.theme.contrast': 4,
++    },
++  },
++  {
++    name: 'Fairy Wren',
++    values: {
++      'wren.theme.background': '#151c2a',
++      'wren.theme.foreground': '#eaf1ff',
++      'wren.theme.highlight': '#7db8ff',
++      'wren.theme.accent': '#1d5fd6',
++      'wren.theme.coloring_mode': 2,
++      'wren.theme.accent_from_page': false,
++      'wren.theme.accent_saturation_limit': 100,
++      'wren.theme.contrast': 4,
++    },
++  },
++];
++
++export const WREN_THEME_COLORS = [
++  {pref: 'wren.theme.background', label: 'Background'},
++  {pref: 'wren.theme.foreground', label: 'Foreground'},
++  {pref: 'wren.theme.highlight', label: 'Highlight'},
++  {pref: 'wren.theme.accent', label: 'Accent'},
++];
++
++function fromMojo(value: Value): ThemeValue|undefined {
++  if (value.boolValue !== undefined && value.boolValue !== null) {
++    return value.boolValue;
++  }
++  if (value.intValue !== undefined && value.intValue !== null) {
++    return value.intValue;
++  }
++  if (value.doubleValue !== undefined && value.doubleValue !== null) {
++    return value.doubleValue;
++  }
++  if (value.stringValue !== undefined && value.stringValue !== null) {
++    return value.stringValue;
++  }
++  return undefined;
++}
++
++function toMojo(value: ThemeValue): Value {
++  if (typeof value === 'boolean') {
++    return {boolValue: value} as Value;
++  }
++  if (typeof value === 'number') {
++    return {intValue: Math.round(value)} as Value;
++  }
++  return {stringValue: value} as Value;
++}
++
++export class WrenThemeElement extends CrLitElement {
++  static get is() {
++    return 'customize-chrome-wren-theme';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      prefs_: {type: Object},
++    };
++  }
++
++  protected accessor prefs_: Record<string, ThemeValue> = {};
++  protected readonly presets_ = WREN_THEME_PRESETS;
++  protected readonly colors_ = WREN_THEME_COLORS;
++
++  private apiProxy_: BrowserProxy = browserProxyFactory.getInstance();
++  private listenerId_: number|null = null;
++
++  override connectedCallback() {
++    super.connectedCallback();
++    this.listenerId_ =
++        this.apiProxy_.callbackRouter.wrenThemeChanged.addListener(
++            (prefs: DictionaryValue) => this.setPrefs_(prefs));
++    this.apiProxy_.handler.getWrenTheme().then(
++        ({prefs}) => this.setPrefs_(prefs));
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    assert(this.listenerId_);
++    this.apiProxy_.callbackRouter.removeListener(this.listenerId_);
++  }
++
++  private setPrefs_(prefs: DictionaryValue) {
++    const next: Record<string, ThemeValue> = {};
++    for (const [key, value] of Object.entries(prefs.storage)) {
++      const converted = fromMojo(value);
++      if (converted !== undefined) {
++        next[key] = converted;
++      }
++    }
++    this.prefs_ = next;
++  }
++
++  private set_(key: string, value: ThemeValue) {
++    // Shown straight away; the browser confirms with wrenThemeChanged.
++    this.prefs_ = {...this.prefs_, [key]: value};
++    this.apiProxy_.handler.setWrenThemePref(key, toMojo(value));
++  }
++
++  protected isEnabled_(): boolean {
++    return this.prefs_['wren.theme.enabled'] === true;
++  }
++
++  protected color_(pref: string): string {
++    const value = this.prefs_[pref];
++    return typeof value === 'string' ? value : '#000000';
++  }
++
++  protected cornerRadius_(): number {
++    const value = this.prefs_['wren.theme.corner_radius'];
++    return typeof value === 'number' ? value : 0;
++  }
++
++  protected isPresetActive_(preset: WrenThemePreset): boolean {
++    return this.isEnabled_() &&
++        WREN_THEME_COLORS.every(
++            c => String(preset.values[c.pref]).toLowerCase() ===
++                this.color_(c.pref).toLowerCase());
++  }
++
++  protected onEnabledChange_(e: CustomEvent<boolean>) {
++    this.set_('wren.theme.enabled', e.detail);
++  }
++
++  protected onPresetClick_(e: Event) {
++    const name = (e.currentTarget as HTMLElement).dataset['preset'];
++    const preset = this.presets_.find(p => p.name === name);
++    if (!preset) {
++      return;
++    }
++    this.set_('wren.theme.enabled', true);
++    for (const [key, value] of Object.entries(preset.values)) {
++      this.set_(key, value);
++    }
++  }
++
++  protected onColorChange_(e: Event) {
++    const input = e.target as HTMLInputElement;
++    const pref = input.dataset['pref'];
++    if (pref) {
++      this.set_(pref, input.value);
++    }
++  }
++
++  protected onCornerChange_(e: Event) {
++    this.set_(
++        'wren.theme.corner_radius',
++        Number((e.target as HTMLInputElement).value));
++  }
++
++  protected onMoreClick_() {
++    this.apiProxy_.handler.openWrenThemeSettings();
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'customize-chrome-wren-theme': WrenThemeElement;
++  }
++}
++
++customElements.define(WrenThemeElement.is, WrenThemeElement);
+--- /dev/null
++++ b/chrome/browser/resources/side_panel/customize_chrome/wren_theme.html.ts
+@@ -0,0 +1,57 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {WrenThemeElement} from './wren_theme.js';
++
++export function getHtml(this: WrenThemeElement) {
++  return html`<!--_html_template_start_-->
++<div id="enabledRow" class="row">
++  <div class="row-text">
++    <div>Use a custom theme</div>
++    <div class="secondary">Your own window colours</div>
++  </div>
++  <cr-toggle id="enabledToggle" title="Use a custom theme"
++      ?checked="${this.isEnabled_()}" @change="${this.onEnabledChange_}">
++  </cr-toggle>
++</div>
++<div id="presets" ?inert="${!this.isEnabled_()}" ?dimmed="${!this.isEnabled_()}">
++  ${this.presets_.map(preset => html`
++    <button class="preset" data-preset="${preset.name}"
++        aria-pressed="${this.isPresetActive_(preset)}"
++        @click="${this.onPresetClick_}" title="${preset.name}">
++      <span class="preset-swatch" aria-hidden="true"
++          style="background:${preset.values['wren.theme.background']}">
++        <span class="preset-dot"
++            style="background:${preset.values['wren.theme.highlight']}">
++        </span>
++        <span class="preset-dot"
++            style="background:${preset.values['wren.theme.accent']}">
++        </span>
++      </span>
++      <span class="preset-name">${preset.name}</span>
++    </button>
++  `)}
++</div>
++<div id="colors" ?inert="${!this.isEnabled_()}" ?dimmed="${!this.isEnabled_()}">
++  ${this.colors_.map(item => html`
++    <label class="color">
++      <input type="color" data-pref="${item.pref}"
++          .value="${this.color_(item.pref)}"
++          @change="${this.onColorChange_}">
++      <span>${item.label}</span>
++    </label>
++  `)}
++</div>
++<label id="corners" class="row">
++  <span class="row-text">Corner rounding</span>
++  <input type="range" min="0" max="12" .value="${String(this.cornerRadius_())}"
++      @change="${this.onCornerChange_}" aria-label="Corner rounding">
++</label>
++<cr-button id="moreButton" @click="${this.onMoreClick_}">
++  More theme settings
++</cr-button>
++<!--_html_template_end_-->`;
++}
+--- /dev/null
++++ b/chrome/browser/resources/side_panel/customize_chrome/wren_theme.css
+@@ -0,0 +1,123 @@
++/* Copyright 2026 The Wren Authors
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++:host {
++  display: block;
++  padding: 0 16px 16px;
++}
++
++.row {
++  align-items: center;
++  display: flex;
++  gap: 12px;
++  min-height: 48px;
++}
++
++.row-text {
++  flex: 1;
++  font-size: 13px;
++}
++
++.secondary {
++  color: var(--cr-secondary-text-color);
++  font-size: 12px;
++}
++
++[dimmed] {
++  opacity: 0.5;
++}
++
++#presets {
++  display: grid;
++  gap: 8px;
++  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
++  margin-block: 8px 16px;
++}
++
++.preset {
++  align-items: center;
++  background: none;
++  border: 0;
++  border-radius: 10px;
++  color: inherit;
++  cursor: pointer;
++  display: flex;
++  flex-direction: column;
++  font: inherit;
++  gap: 6px;
++  padding: 4px;
++}
++
++.preset:hover {
++  background: var(--cr-hover-background-color);
++}
++
++.preset-swatch {
++  align-items: flex-end;
++  border: 1px solid var(--cr-separator-color);
++  border-radius: 10px;
++  box-sizing: border-box;
++  display: flex;
++  gap: 4px;
++  height: 52px;
++  justify-content: flex-end;
++  padding: 6px;
++  width: 100%;
++}
++
++.preset[aria-pressed='true'] .preset-swatch {
++  outline: 2px solid var(--cr-checked-color);
++  outline-offset: 2px;
++}
++
++.preset-dot {
++  border-radius: 50%;
++  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
++  height: 14px;
++  width: 14px;
++}
++
++.preset-name {
++  font-size: 12px;
++  text-align: center;
++}
++
++#colors {
++  display: grid;
++  gap: 8px;
++  grid-template-columns: repeat(2, 1fr);
++  margin-bottom: 8px;
++}
++
++.color {
++  align-items: center;
++  cursor: pointer;
++  display: flex;
++  font-size: 13px;
++  gap: 8px;
++}
++
++.color input {
++  background: none;
++  border: 1px solid var(--cr-separator-color);
++  border-radius: 8px;
++  cursor: pointer;
++  height: 28px;
++  padding: 2px;
++  width: 36px;
++}
++
++#corners input {
++  accent-color: var(--cr-checked-color);
++  width: 120px;
++}
++
++#moreButton {
++  margin-top: 8px;
++  width: 100%;
++}

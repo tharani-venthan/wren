@@ -1,0 +1,516 @@
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h
+@@ -13,6 +13,7 @@
+ class BrowserWindowInterface;
+ class ExpandOnHoverLock;
+ class VerticalNewTabButton;
++class WrenWorkspaceSwitcher;
+ 
+ namespace actions {
+ class ActionItem;
+@@ -46,6 +47,7 @@
+ 
+   raw_ptr<BrowserWindowInterface> browser_ = nullptr;
+   raw_ptr<VerticalNewTabButton> new_tab_button_ = nullptr;
++  raw_ptr<WrenWorkspaceSwitcher> workspace_switcher_ = nullptr;
+   base::CallbackListSubscription collapsed_state_change_subscription_;
+   base::CallbackListSubscription new_tab_button_pressed_subscription_;
+ 
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+@@ -9,6 +9,7 @@
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_new_tab_button.h"
++#include "chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/views/view_class_properties.h"
+ 
+@@ -34,6 +35,9 @@
+           record_new_tab_button_pressed);
+ 
+   new_tab_button_ = AddChildView(std::move(new_tab_button));
++  // Wren: workspace switcher, next to New tab.
++  workspace_switcher_ =
++      AddChildView(std::make_unique<WrenWorkspaceSwitcher>(browser_));
+ 
+   OnCollapseStateChanged(state_controller->GetCollapseState());
+   collapsed_state_change_subscription_ =
+@@ -83,6 +87,10 @@
+   auto orientation = collapsed ? views::LayoutOrientation::kVertical
+                                : views::LayoutOrientation::kHorizontal;
+ 
++  if (workspace_switcher_) {
++    workspace_switcher_->SetCollapsed(collapsed);
++  }
++
+   // Setting button's layout based on collapsed state
+   SetOrientation(orientation);
+   SetCrossAxisAlignment(collapsed ? views::LayoutAlignment::kStretch
+--- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
+@@ -15,6 +15,7 @@
+     "vertical_tab_strip_scroll_bar.h",
+     "vertical_tab_strip_segmented_control.h",
+     "vertical_tab_strip_top_container.h",
++    "wren_workspace_switcher.h",
+   ]
+ 
+   public_deps = [ "//chrome/browser/ui/views/tabs/common" ]
+@@ -46,6 +47,7 @@
+     "vertical_tab_strip_scroll_bar.cc",
+     "vertical_tab_strip_segmented_control.cc",
+     "vertical_tab_strip_top_container.cc",
++    "wren_workspace_switcher.cc",
+   ]
+ 
+   deps = [
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -119,6 +119,8 @@
+ }
+ 
+ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
++  // Wren: the workspace shown last (see WrenWorkspaceSwitcher).
++  registry->RegisterStringPref("wren.workspaces.active", std::string());
+ #if BUILDFLAG(IS_ANDROID)
+   const uint32_t pref_registration_flags = PrefRegistry::NO_REGISTRATION_FLAGS;
+ #else
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h
+@@ -0,0 +1,91 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_WORKSPACE_SWITCHER_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_WORKSPACE_SWITCHER_H_
++
++#include <memory>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "base/scoped_observation.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/context_menu_controller.h"
++#include "ui/views/view.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_observer.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class MenuRunner;
++}
++
++// Wren workspaces, in the style of Arc and Zen spaces.
++//
++// Each workspace is a browser window with a name (the window's user title).
++// Switching shows the chosen workspace's window where the current one is and
++// hides the current one, so every workspace keeps its tabs alive and session
++// restore saves them. Tabs in hidden workspaces are background tabs, so
++// Chromium freezes and discards them as usual, which keeps memory down.
++//
++// This view is the switcher at the bottom of the vertical tab strip: one
++// button per workspace, the current one highlighted, and a button to add one.
++class WrenWorkspaceSwitcher : public views::View,
++                              public views::ContextMenuController,
++                              public ui::SimpleMenuModel::Delegate,
++                              public views::WidgetObserver {
++  METADATA_HEADER(WrenWorkspaceSwitcher, views::View)
++
++ public:
++  explicit WrenWorkspaceSwitcher(BrowserWindowInterface* browser);
++  WrenWorkspaceSwitcher(const WrenWorkspaceSwitcher&) = delete;
++  WrenWorkspaceSwitcher& operator=(const WrenWorkspaceSwitcher&) = delete;
++  ~WrenWorkspaceSwitcher() override;
++
++  // Workspaces for `browser`'s profile, in creation order: named normal
++  // windows, plus `browser` itself.
++  static std::vector<BrowserWindowInterface*> GetWorkspaces(
++      BrowserWindowInterface* browser);
++
++  // Puts `to` where `from` is, shows it and hides `from`.
++  static void SwitchWorkspace(BrowserWindowInterface* from,
++                              BrowserWindowInterface* to);
++
++  // Switches to the next (`delta` 1) or previous (-1) workspace.
++  static void CycleWorkspace(BrowserWindowInterface* from, int delta);
++
++  void SetCollapsed(bool collapsed);
++
++ private:
++  void Rebuild();
++  void NewWorkspace();
++
++  // views::View:
++  void AddedToWidget() override;
++  void RemovedFromWidget() override;
++
++  // views::ContextMenuController:
++  void ShowContextMenuForViewImpl(
++      views::View* source,
++      const gfx::Point& point,
++      ui::mojom::MenuSourceType source_type) override;
++
++  // ui::SimpleMenuModel::Delegate:
++  void ExecuteCommand(int command_id, int event_flags) override;
++
++  // views::WidgetObserver:
++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
++  void OnWidgetClosing(views::Widget* widget) override;
++
++  raw_ptr<BrowserWindowInterface> browser_;
++  bool collapsed_ = false;
++  std::unique_ptr<ui::SimpleMenuModel> menu_model_;
++  std::unique_ptr<views::MenuRunner> menu_runner_;
++  base::ScopedObservation<views::Widget, views::WidgetObserver>
++      widget_observation_{this};
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_WORKSPACE_SWITCHER_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
+@@ -0,0 +1,341 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h"
++
++#include <algorithm>
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/i18n/case_conversion.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/lifetime/browser_shutdown.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/sessions/session_restore.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
++#include "components/prefs/pref_service.h"
++#include "third_party/icu/source/common/unicode/utf16.h"
++#include "ui/base/base_window.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_id.h"
++#include "ui/views/background.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/layout/box_layout.h"
++#include "url/gurl.h"
++
++namespace {
++
++// The workspace shown last, so restarts come back to it. Registered in
++// browser_ui_prefs.cc.
++constexpr char kActiveWorkspacePref[] = "wren.workspaces.active";
++
++constexpr int kButtonSize = 26;
++constexpr int kButtonSpacing = 4;
++
++enum MenuCommand {
++  kRename = 1,
++  kNewWorkspace,
++  kNextWorkspace,
++  kPreviousWorkspace,
++  kCloseWorkspace,
++};
++
++const std::string& TitleOf(BrowserWindowInterface* browser) {
++  return WindowMetadataController::From(browser)->user_title();
++}
++
++bool IsWorkspaceCandidate(BrowserWindowInterface* browser, Profile* profile) {
++  return browser->GetProfile() == profile &&
++         browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++         browser->GetWindow();
++}
++
++void RememberActive(BrowserWindowInterface* browser) {
++  browser->GetProfile()->GetPrefs()->SetString(kActiveWorkspacePref,
++                                               TitleOf(browser));
++}
++
++// Called once session restore has created every window. Restored workspaces
++// all open visible; keep the one that was in use and hide the others.
++void OnSessionRestored(Profile* profile, int) {
++  if (!profile) {
++    return;
++  }
++  const std::string active =
++      profile->GetPrefs()->GetString(kActiveWorkspacePref);
++  if (active.empty()) {
++    return;
++  }
++  BrowserWindowInterface* keep = nullptr;
++  std::vector<BrowserWindowInterface*> others;
++  for (BrowserWindowInterface* browser : GetAllBrowserWindowInterfaces()) {
++    if (!IsWorkspaceCandidate(browser, profile) || TitleOf(browser).empty()) {
++      continue;
++    }
++    if (!keep && TitleOf(browser) == active) {
++      keep = browser;
++    } else {
++      others.push_back(browser);
++    }
++  }
++  if (!keep) {
++    return;
++  }
++  for (BrowserWindowInterface* other : others) {
++    other->GetWindow()->Hide();
++  }
++  keep->GetWindow()->Activate();
++}
++
++std::u16string Initial(const std::string& title) {
++  std::u16string name = base::UTF8ToUTF16(title);
++  if (name.empty()) {
++    return u"•";
++  }
++  // Keep a whole emoji or other surrogate pair together.
++  const size_t length = (name.size() > 1 && U16_IS_LEAD(name[0])) ? 2 : 1;
++  return base::i18n::ToUpper(name.substr(0, length));
++}
++
++}  // namespace
++
++WrenWorkspaceSwitcher::WrenWorkspaceSwitcher(BrowserWindowInterface* browser)
++    : browser_(browser) {
++  SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kHorizontal, gfx::Insets(),
++      kButtonSpacing));
++  set_context_menu_controller(this);
++
++  static base::NoDestructor<base::CallbackListSubscription> restored(
++      SessionRestore::RegisterOnSessionRestoredCallback(
++          base::BindRepeating(&OnSessionRestored)));
++
++  Rebuild();
++}
++
++WrenWorkspaceSwitcher::~WrenWorkspaceSwitcher() = default;
++
++// static
++std::vector<BrowserWindowInterface*> WrenWorkspaceSwitcher::GetWorkspaces(
++    BrowserWindowInterface* browser) {
++  std::vector<BrowserWindowInterface*> workspaces;
++  for (BrowserWindowInterface* other : GetAllBrowserWindowInterfaces()) {
++    if (!IsWorkspaceCandidate(other, browser->GetProfile())) {
++      continue;
++    }
++    if (other == browser || !TitleOf(other).empty()) {
++      workspaces.push_back(other);
++    }
++  }
++  std::sort(workspaces.begin(), workspaces.end(),
++            [](BrowserWindowInterface* a, BrowserWindowInterface* b) {
++              return a->GetSessionID().id() < b->GetSessionID().id();
++            });
++  return workspaces;
++}
++
++// static
++void WrenWorkspaceSwitcher::SwitchWorkspace(BrowserWindowInterface* from,
++                                            BrowserWindowInterface* to) {
++  if (from == to || !from || !to) {
++    return;
++  }
++  ui::BaseWindow* from_window = from->GetWindow();
++  ui::BaseWindow* to_window = to->GetWindow();
++  if (from_window->IsFullscreen()) {
++    return;  // Leave full screen first; a hidden full-screen space is odd.
++  }
++  to_window->SetBounds(from_window->GetBounds());
++  // Show the new one before hiding the old, so there is never a moment with
++  // no window on screen.
++  to_window->Show();
++  to_window->Activate();
++  from_window->Hide();
++  RememberActive(to);
++}
++
++// static
++void WrenWorkspaceSwitcher::CycleWorkspace(BrowserWindowInterface* from,
++                                           int delta) {
++  std::vector<BrowserWindowInterface*> workspaces = GetWorkspaces(from);
++  if (workspaces.size() < 2) {
++    return;
++  }
++  auto it = std::find(workspaces.begin(), workspaces.end(), from);
++  const int count = static_cast<int>(workspaces.size());
++  const int index = static_cast<int>(it - workspaces.begin());
++  SwitchWorkspace(from, workspaces[((index + delta) % count + count) % count]);
++}
++
++void WrenWorkspaceSwitcher::SetCollapsed(bool collapsed) {
++  collapsed_ = collapsed;
++  SetVisible(!collapsed_);
++}
++
++void WrenWorkspaceSwitcher::Rebuild() {
++  RemoveAllChildViews();
++  const std::vector<BrowserWindowInterface*> workspaces =
++      GetWorkspaces(browser_);
++
++  // With a single, unnamed window there are no workspaces yet: just offer to
++  // add one.
++  if (workspaces.size() > 1 || !TitleOf(browser_).empty()) {
++    for (BrowserWindowInterface* workspace : workspaces) {
++      const std::string& title = TitleOf(workspace);
++      auto button = std::make_unique<views::LabelButton>(
++          base::BindRepeating(
++              [](BrowserWindowInterface* from, BrowserWindowInterface* to) {
++                WrenWorkspaceSwitcher::SwitchWorkspace(from, to);
++              },
++              browser_, workspace),
++          Initial(title));
++      button->SetTooltipText(title.empty() ? u"This window"
++                                           : base::UTF8ToUTF16(title));
++      button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++      // The tab strip is see-through; subpixel text needs an opaque layer.
++      button->SetTextSubpixelRenderingEnabled(false);
++      button->SetMinSize(gfx::Size(kButtonSize, kButtonSize));
++      button->SetMaxSize(gfx::Size(kButtonSize, kButtonSize));
++      if (workspace == browser_) {
++        button->SetBackground(views::CreateRoundedRectBackground(
++            ui::kColorSysTonalContainer, kButtonSize / 2.0f));
++      }
++      button->set_context_menu_controller(this);
++      AddChildView(std::move(button));
++    }
++  }
++
++  auto add = std::make_unique<views::LabelButton>(
++      base::BindRepeating(&WrenWorkspaceSwitcher::NewWorkspace,
++                          base::Unretained(this)),
++      u"+");
++  add->SetTooltipText(u"New workspace");
++  add->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++  add->SetTextSubpixelRenderingEnabled(false);
++  add->SetMinSize(gfx::Size(kButtonSize, kButtonSize));
++  add->SetMaxSize(gfx::Size(kButtonSize, kButtonSize));
++  add->set_context_menu_controller(this);
++  AddChildView(std::move(add));
++
++  SetVisible(!collapsed_);
++  PreferredSizeChanged();
++}
++
++void WrenWorkspaceSwitcher::NewWorkspace() {
++  std::vector<BrowserWindowInterface*> workspaces = GetWorkspaces(browser_);
++  WindowMetadataController* current = WindowMetadataController::From(browser_);
++  if (current->user_title().empty()) {
++    current->SetWindowUserTitle("Workspace 1");
++  }
++  // First unused "Workspace N".
++  std::string name;
++  for (size_t n = workspaces.size() + 1;; ++n) {
++    name = "Workspace " + base::NumberToString(n);
++    if (std::none_of(workspaces.begin(), workspaces.end(),
++                     [&](BrowserWindowInterface* w) {
++                       return TitleOf(w) == name;
++                     })) {
++      break;
++    }
++  }
++
++  BrowserWindowCreateParams params(BrowserWindowInterface::TYPE_NORMAL,
++                                   *browser_->GetProfile(),
++                                   /*from_user_gesture=*/true);
++  params.initial_bounds = browser_->GetWindow()->GetBounds();
++  params.user_title = name;
++  params.should_trigger_session_restore = false;
++  BrowserWindowInterface* created = CreateBrowserWindow(std::move(params));
++  if (!created) {
++    return;
++  }
++  chrome::AddTabAt(created, GURL(), -1, true);
++  SwitchWorkspace(browser_, created);
++}
++
++void WrenWorkspaceSwitcher::AddedToWidget() {
++  widget_observation_.Observe(GetWidget());
++}
++
++void WrenWorkspaceSwitcher::RemovedFromWidget() {
++  widget_observation_.Reset();
++}
++
++void WrenWorkspaceSwitcher::ShowContextMenuForViewImpl(
++    views::View* source,
++    const gfx::Point& point,
++    ui::mojom::MenuSourceType source_type) {
++  const bool several = GetWorkspaces(browser_).size() > 1;
++  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  menu_model_->AddItem(kRename, u"Rename workspace…");
++  menu_model_->AddItem(kNewWorkspace, u"New workspace");
++  if (several) {
++    menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++    menu_model_->AddItem(kNextWorkspace, u"Next workspace");
++    menu_model_->AddItem(kPreviousWorkspace, u"Previous workspace");
++    menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++    menu_model_->AddItem(kCloseWorkspace, u"Close this workspace");
++  }
++  menu_runner_ = std::make_unique<views::MenuRunner>(
++      menu_model_.get(), views::MenuRunner::CONTEXT_MENU);
++  menu_runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(point, gfx::Size()),
++                          views::MenuAnchorPosition::kTopLeft, source_type);
++}
++
++void WrenWorkspaceSwitcher::ExecuteCommand(int command_id, int event_flags) {
++  switch (command_id) {
++    case kRename:
++      chrome::PromptToNameWindow(browser_);
++      break;
++    case kNewWorkspace:
++      NewWorkspace();
++      break;
++    case kNextWorkspace:
++      CycleWorkspace(browser_, 1);
++      break;
++    case kPreviousWorkspace:
++      CycleWorkspace(browser_, -1);
++      break;
++    case kCloseWorkspace:
++      browser_->GetWindow()->Close();
++      break;
++  }
++}
++
++void WrenWorkspaceSwitcher::OnWidgetActivationChanged(views::Widget* widget,
++                                                      bool active) {
++  // Workspaces may have been added, renamed or closed from another window.
++  if (active) {
++    Rebuild();
++    if (!TitleOf(browser_).empty()) {
++      RememberActive(browser_);
++    }
++  }
++}
++
++void WrenWorkspaceSwitcher::OnWidgetClosing(views::Widget* widget) {
++  // When the workspace on screen closes, bring the next one here instead of
++  // leaving the others hidden. Not while quitting: then every window closes.
++  if (browser_shutdown::IsTryingToQuit() || !widget->IsVisible()) {
++    return;
++  }
++  for (BrowserWindowInterface* other : GetWorkspaces(browser_)) {
++    if (other != browser_ && !other->GetWindow()->IsVisible()) {
++      SwitchWorkspace(browser_, other);
++      return;
++    }
++  }
++}
++
++BEGIN_METADATA(WrenWorkspaceSwitcher)
++END_METADATA

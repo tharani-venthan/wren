@@ -1,0 +1,950 @@
+--- a/chrome/browser/resources/settings/BUILD.gn
++++ b/chrome/browser/resources/settings/BUILD.gn
+@@ -210,6 +210,7 @@
+     "appearance_page/appearance_page_index.ts",
+     "appearance_page/home_url_input.html.ts",
+     "appearance_page/home_url_input.ts",
++    "appearance_page/wren_palette.ts",
+     "autofill_page/account_card.html.ts",
+     "autofill_page/account_card.ts",
+     "autofill_page/autofill_ai_add_or_edit_dialog.html.ts",
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
+@@ -14,6 +14,8 @@
+ 
+ import {getCss} from './appearance_layout_page.css.js';
+ import {getHtml} from './appearance_layout_page.html.js';
++import {ANGLES, gradientValues, isDark, mix, savedStops, SWATCHES, swatchStops, TEXTURES} from './wren_palette.js';
++import type {ThemeValues} from './wren_palette.js';
+ 
+ type PrefObject<T> = chrome.settingsPrivate.PrefObject<T>;
+ 
+@@ -57,6 +59,8 @@
+       zenModePref_: {type: Object},
+       zenModeSidebarPinnedPref_: {type: Object},
+       themePrefs_: {type: Object},
++      customColours_: {type: Array},
++      editingCustom_: {type: Boolean},
+     };
+   }
+ 
+@@ -154,6 +158,7 @@
+     'wren.theme.contrast', 'wren.theme.incognito.enabled',
+     'wren.theme.incognito.background', 'wren.theme.incognito.foreground',
+     'wren.theme.incognito.accent', 'wren.theme.corner_radius',
++    'wren.theme.gradient', 'wren.theme.gradient_angle', 'wren.theme.texture',
+   ];
+ 
+   private loadThemePrefs_() {
+@@ -186,7 +191,7 @@
+     const input = e.target as HTMLInputElement;
+     const value = input.value.trim();
+     if (/^#[0-9a-fA-F]{6}$/.test(value)) {
+-      this.setThemePref_(input.dataset['pref']!, value.toLowerCase());
++      this.setFineTune_({[input.dataset['pref']!]: value.toLowerCase()});
+     }
+   }
+ 
+@@ -201,7 +206,7 @@
+ 
+   protected onThemeModeChange_(e: Event) {
+     const input = e.target as HTMLInputElement;
+-    this.setThemePref_('wren.theme.coloring_mode', Number(input.value));
++    this.setFineTune_({'wren.theme.coloring_mode': Number(input.value)});
+   }
+ 
+   protected onThemePresetClick_(e: Event) {
+@@ -210,12 +215,172 @@
+     if (!preset) {
+       return;
+     }
+-    this.setThemePref_('wren.theme.enabled', true);
+-    for (const [key, value] of Object.entries(preset.values)) {
++    this.setThemePrefs_({
++      ...preset.values,
++      'wren.theme.gradient': '',
++      'wren.theme.enabled': true,
++    });
++  }
++
++  // Wren theme picker, the same as in setup.
++  protected readonly swatches_ = SWATCHES;
++  protected readonly textures_ = TEXTURES;
++  protected readonly angles_ = ANGLES;
++  protected accessor customColours_: string[] = ['#d87249', '#e3ac38'];
++  protected accessor editingCustom_: boolean = false;
++  private readonly darkQuery_: MediaQueryList =
++      window.matchMedia('(prefers-color-scheme: dark)');
++
++  private setThemePrefs_(values: ThemeValues) {
++    for (const [key, value] of Object.entries(values)) {
+       this.setThemePref_(key, value);
++    }
++  }
++
++  // A colour set by hand replaces any gradient.
++  private setFineTune_(values: ThemeValues) {
++    const incognito = Object.keys(values).every(k => k.includes('incognito'));
++    this.setThemePrefs_(incognito ? values : {
++      ...values,
++      'wren.theme.gradient': '',
++      'wren.theme.enabled': true,
++    });
++  }
++
++  protected stops_(): string[] {
++    return savedStops(this.themePrefs_);
++  }
++
++  // What is picked: 'system', a swatch, 'custom', or '' for a flat colour.
++  protected picked_(): string {
++    if (this.themePrefs_['wren.theme.enabled'] !== true) {
++      return 'system';
++    }
++    const stops = this.stops_().join(',');
++    if (!stops) {
++      return '';
++    }
++    if (this.editingCustom_) {
++      return 'custom';
++    }
++    const swatch = SWATCHES.find(
++        s => [true, false].some(
++            dark => swatchStops(s.hex, dark).join(',') === stops));
++    return swatch ? swatch.name : 'custom';
++  }
++
++  protected activePreset_(): string {
++    if (this.themePrefs_['wren.theme.enabled'] !== true ||
++        this.stops_().length) {
++      return '';
++    }
++    return this.themePresets_
++               .find(p => this.themeColors_.every(
++                         c => p.values[c.pref] === this.themeColor_(c.pref)))
++               ?.name ??
++        '';
++  }
++
++  protected pickedLabel_(): string {
++    const picked = this.picked_();
++    switch (picked) {
++      case 'system':
++        return 'System colours';
++      case 'custom':
++        return 'Your own colours';
++      case '':
++        return this.activePreset_() || 'Fine-tuned colours';
++      default:
++        return picked;
++    }
++  }
++
++  protected customStops_(): string[] {
++    const stops = this.stops_();
++    return stops.length ? stops : this.customColours_;
++  }
++
++  protected onSwatchClick_(e: Event) {
++    const name = (e.currentTarget as HTMLElement).dataset['swatch']!;
++    this.editingCustom_ = name === 'custom';
++    if (name === 'system') {
++      this.setThemePrefs_(
++          {'wren.theme.enabled': false, 'wren.theme.gradient': ''});
++    } else if (name === 'custom') {
++      this.setCustom_(this.customColours_);
++    } else {
++      const swatch = SWATCHES.find(s => s.name === name)!;
++      this.setThemePrefs_(gradientValues(
++          swatchStops(swatch.hex, this.darkQuery_.matches), swatch.hex));
+     }
+   }
+ 
++  private setCustom_(stops: string[]) {
++    this.editingCustom_ = true;
++    this.customColours_ = stops;
++    this.setThemePrefs_(gradientValues(stops, stops[stops.length - 1]));
++  }
++
++  protected onStopInput_(e: Event) {
++    const input = e.target as HTMLInputElement;
++    const stops = [...this.customStops_()];
++    stops[Number(input.dataset['index'])] = input.value.toLowerCase();
++    this.setCustom_(stops);
++  }
++
++  protected onAddStopClick_() {
++    const stops = this.customStops_();
++    this.setCustom_([...stops, mix(stops[stops.length - 1], '#ffffff', 0.3)]);
++  }
++
++  protected onRemoveStopClick_() {
++    this.setCustom_(this.customStops_().slice(0, -1));
++  }
++
++  protected onAngleClick_(e: Event) {
++    this.setThemePref_(
++        'wren.theme.gradient_angle',
++        Number((e.currentTarget as HTMLElement).dataset['angle']));
++  }
++
++  protected onTextureClick_(e: Event) {
++    this.setThemePref_(
++        'wren.theme.texture',
++        (e.currentTarget as HTMLElement).dataset['texture']!);
++  }
++
++  // The little window's colours.
++  protected previewStyle_(): string {
++    const stops = this.stops_();
++    if (this.themePrefs_['wren.theme.enabled'] !== true) {
++      return this.darkQuery_.matches ?
++          '--frame:#1c1a18;--bar:#33302d;--ink:#ece7e2;--page:#24211f' :
++          '--frame:#e7e3de;--bar:#ffffff;--ink:#26221e;--page:#ffffff';
++    }
++    const page = this.darkQuery_.matches ? '#24211f' : '#ffffff';
++    if (stops.length) {
++      const list = stops.length === 1 ? [stops[0], stops[0]] : stops;
++      const dark = isDark(this.themeColor_('wren.theme.accent'));
++      return `--frame:linear-gradient(${
++          this.themeNumber_('wren.theme.gradient_angle')}deg, ${
++          list.join(', ')});--bar:rgba(255, 255, 255, ${
++          dark ? 0.14 : 0.5});--ink:${
++          dark ? '#f6f1ec' : '#1f1a16'};--page:${page}`;
++    }
++    const bg = this.themeColor_('wren.theme.background');
++    const fg = this.themeColor_('wren.theme.foreground');
++    const accent = this.themeColor_('wren.theme.accent');
++    const mode = this.themeNumber_('wren.theme.coloring_mode');
++    const frame = mode === 1 || mode === 3 ?
++        accent :
++        (isDark(bg) ? mix(bg, '#000000', 0.25) : mix(bg, fg, 0.1));
++    const bar = mode === 2 ? accent :
++        mode === 3         ? mix(accent, isDark(accent) ? '#ffffff' : '#000000', 0.12) :
++                             bg;
++    return `--frame:${frame};--bar:${bar};--ink:${
++        isDark(frame) ? '#f4f1ee' : '#221d19'};--page:${page}`;
++  }
++
+   protected accessor browserLayoutPref_: PrefObject<number>|undefined =
+       undefined;
+   protected accessor zenModePref_: PrefObject<boolean>|undefined = undefined;
+@@ -249,6 +414,15 @@
+       'helium.browser.zen_mode_sidebar_pinned': 'zenModeSidebarPinnedPref_',
+     });
+     this.loadThemePrefs_();
++    // A swatch is made for light or dark, so it is made again on a change.
++    this.darkQuery_.addEventListener('change', () => {
++      const swatch = SWATCHES.find(s => s.name === this.picked_());
++      if (swatch) {
++        this.setThemePrefs_(gradientValues(
++            swatchStops(swatch.hex, this.darkQuery_.matches), swatch.hex));
++      }
++      this.requestUpdate();
++    });
+     chrome.settingsPrivate.onPrefsChanged.addListener(prefs => {
+       if (prefs.some(
+               p => SettingsAppearanceLayoutPageElement.themePrefKeys_.includes(
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.html.ts
+@@ -92,30 +92,77 @@
+   </div>
+ </settings-section>
+ <settings-section page-title="Theme">
+-  <label class="wren-range wren-corners">
+-    <span class="wren-theme-label">Corner rounding</span>
+-    <span>
+-      <span class="wren-corner-end">Sharp</span>
+-      <input type="range" min="0" max="12"
+-          data-pref="wren.theme.corner_radius"
+-          .value="${String(this.themeNumber_('wren.theme.corner_radius'))}"
+-          @change="${this.onThemeRangeChange_}">
+-      <span class="wren-corner-end">Rounded</span>
+-    </span>
+-  </label>
+-  <settings-toggle-button class="hr"
+-      pref-key="wren.theme.enabled"
+-      label="Use a custom theme"
+-      sub-label="Your own window colours, in place of the standard look.">
+-  </settings-toggle-button>
+-  <div class="wren-theme" ?inert="${!this.themePrefs_['wren.theme.enabled']}"
+-      ?dimmed="${!this.themePrefs_['wren.theme.enabled']}">
++  <div class="wren-theme">
+     <div class="wren-theme-top">
+-      <div class="wren-theme-presets">
+-        <div class="wren-theme-label">Presets</div>
+-        <div class="wren-theme-preset-row">
++      <div class="wren-picker">
++        <div class="wren-theme-label">Theme colour</div>
++        <div class="wren-swatches" role="radiogroup" aria-label="Theme colour">
++          <button class="wren-dot system" role="radio" data-swatch="system"
++              title="System colours" aria-label="System colours"
++              aria-checked="${this.picked_() === 'system'}"
++              @click="${this.onSwatchClick_}">
++          </button>
++          ${this.swatches_.map(item => html`
++            <button class="wren-dot" role="radio" data-swatch="${item.name}"
++                title="${item.name}" aria-label="${item.name}"
++                aria-checked="${this.picked_() === item.name}"
++                style="background:${item.hex}"
++                @click="${this.onSwatchClick_}">
++            </button>`)}
++          <button class="wren-dot custom" role="radio" data-swatch="custom"
++              title="Your own colours" aria-label="Your own colours"
++              aria-checked="${this.picked_() === 'custom'}"
++              @click="${this.onSwatchClick_}">
++          </button>
++        </div>
++        <div class="wren-picked" aria-live="polite">${this.pickedLabel_()}</div>
++
++        ${this.picked_() === 'custom' ? html`
++          <div class="wren-theme-label">Colours</div>
++          <div class="wren-row">
++            ${this.customStops_().map((colour, i) => html`
++              <input class="wren-stop" type="color" data-index="${i}"
++                  aria-label="Colour ${i + 1}" .value="${colour}"
++                  @input="${this.onStopInput_}">`)}
++            ${this.customStops_().length < 3 ? html`
++              <button class="wren-pill" @click="${this.onAddStopClick_}">
++                Add
++              </button>` : ''}
++            ${this.customStops_().length > 1 ? html`
++              <button class="wren-pill" @click="${this.onRemoveStopClick_}">
++                Remove
++              </button>` : ''}
++          </div>` : ''}
++
++        ${this.stops_().length ? html`
++          <div class="wren-theme-label">Direction</div>
++          <div class="wren-row">
++            ${this.angles_.map(angle => html`
++              <button class="wren-pill dial" data-angle="${angle}"
++                  aria-label="${angle} degrees"
++                  aria-pressed="${this.themeNumber_(
++                      'wren.theme.gradient_angle') === angle}"
++                  @click="${this.onAngleClick_}">
++                <span style="transform:rotate(${angle}deg)">↑</span>
++              </button>`)}
++          </div>
++          <div class="wren-theme-label">Texture</div>
++          <div class="wren-row">
++            ${this.textures_.map(item => html`
++              <button class="wren-pill" data-texture="${item.value}"
++                  aria-pressed="${String(
++                      this.themePrefs_['wren.theme.texture'] ?? '') ===
++                      item.value}"
++                  @click="${this.onTextureClick_}">
++                ${item.name}
++              </button>`)}
++          </div>` : ''}
++
++        <div class="wren-theme-label">Or one of Wren's looks</div>
++        <div class="wren-row">
+           ${this.themePresets_.map(preset => html`
+-            <button class="wren-theme-preset" data-preset="${preset.name}"
++            <button class="wren-pill look" data-preset="${preset.name}"
++                aria-pressed="${this.activePreset_() === preset.name}"
+                 @click="${this.onThemePresetClick_}">
+               <span class="wren-swatch"
+                   style="background:${preset.values['wren.theme.background']}">
+@@ -127,79 +174,98 @@
+             </button>`)}
+         </div>
+       </div>
+-      <div class="wren-theme-preview" aria-hidden="true"
+-          style="--bg:${this.themeColor_('wren.theme.background')};
+-                 --fg:${this.themeColor_('wren.theme.foreground')};
+-                 --hl:${this.themeColor_('wren.theme.highlight')};
+-                 --accent:${this.themeColor_('wren.theme.accent')}"
+-          data-mode="${this.themeNumber_('wren.theme.coloring_mode')}">
+-        <div class="preview-tabbar"><span></span><span></span></div>
+-        <div class="preview-addressbar"><span></span></div>
+-        <div class="preview-page"><span></span></div>
++      <div class="wren-window" aria-hidden="true"
++          ?top="${!this.showVerticalSettings_()}"
++          style="${this.previewStyle_()}">
++        <div class="lights"><i></i><i></i><i></i></div>
++        <div class="address"></div>
++        <div class="tab active"></div>
++        <div class="tab two"></div>
++        <div class="tab three"></div>
++        <div class="page"></div>
+       </div>
+     </div>
+-    <div class="wren-theme-colors">
+-      ${this.themeColors_.map(item => html`
+-        <label class="wren-color">
+-          <span class="wren-theme-label">${item.label}</span>
+-          <span class="wren-color-input">
+-            <input type="color" data-pref="${item.pref}"
+-                .value="${this.themeColor_(item.pref)}"
+-                @input="${this.onThemeColorInput_}">
+-            <input type="text" data-pref="${item.pref}" spellcheck="false"
+-                maxlength="7" .value="${this.themeColor_(item.pref)}"
+-                @change="${this.onThemeColorChange_}">
+-          </span>
+-        </label>`)}
+-    </div>
+-    <div class="wren-theme-columns">
+-      <div>
+-        <div class="wren-theme-label">Colouring mode</div>
+-        ${[
+-          {value: 0, label: 'No accent colour'},
+-          {value: 1, label: 'Accent colour on tab bar'},
+-          {value: 2, label: 'Accent colour on address bar'},
+-          {value: 3, label: 'Unified'},
+-        ].map(mode => html`
+-          <label class="wren-radio">
+-            <input type="radio" name="wren-coloring-mode"
+-                value="${mode.value}"
+-                .checked="${this.themeNumber_('wren.theme.coloring_mode') ===
+-                            mode.value}"
+-                @change="${this.onThemeModeChange_}">
+-            ${mode.label}
++  </div>
++  <label class="wren-range wren-corners hr">
++    <span class="wren-theme-label">Corner rounding</span>
++    <span>
++      <span class="wren-corner-end">Sharp</span>
++      <input type="range" min="0" max="12"
++          data-pref="wren.theme.corner_radius"
++          .value="${String(this.themeNumber_('wren.theme.corner_radius'))}"
++          @change="${this.onThemeRangeChange_}">
++      <span class="wren-corner-end">Rounded</span>
++    </span>
++  </label>
++  <settings-toggle-button class="hr"
++      pref-key="wren.theme.accent_from_page"
++      label="Let sites tint the tab bar"
++      sub-label="Uses the site's own colour, or the main colour of its icon. Needs a theme colour.">
++  </settings-toggle-button>
++  <details class="wren-fine hr">
++    <summary>Fine-tune colours</summary>
++    <div class="wren-theme">
++      <div class="wren-picked">
++        Setting a colour by hand replaces the gradient.
++      </div>
++      <div class="wren-theme-colors">
++        ${this.themeColors_.map(item => html`
++          <label class="wren-color">
++            <span class="wren-theme-label">${item.label}</span>
++            <span class="wren-color-input">
++              <input type="color" data-pref="${item.pref}"
++                  .value="${this.themeColor_(item.pref)}"
++                  @input="${this.onThemeColorInput_}">
++              <input type="text" data-pref="${item.pref}" spellcheck="false"
++                  maxlength="7" .value="${this.themeColor_(item.pref)}"
++                  @change="${this.onThemeColorChange_}">
++            </span>
+           </label>`)}
+       </div>
+-      <div>
+-        <label class="wren-range">
+-          <span class="wren-theme-label">Limit accent colour saturation</span>
+-          <span>
+-            <input type="range" min="0" max="100"
+-                data-pref="wren.theme.accent_saturation_limit"
+-                .value="${String(this.themeNumber_(
+-                    'wren.theme.accent_saturation_limit'))}"
+-                @change="${this.onThemeRangeChange_}">
+-            ${this.themeNumber_('wren.theme.accent_saturation_limit')} %
+-          </span>
+-        </label>
+-        <label class="wren-range">
+-          <span class="wren-theme-label">Colour contrast</span>
+-          <span>
+-            <input type="range" min="0" max="10"
+-                data-pref="wren.theme.contrast"
+-                .value="${String(this.themeNumber_('wren.theme.contrast'))}"
+-                @change="${this.onThemeRangeChange_}">
+-            ${this.themeNumber_('wren.theme.contrast')}
+-          </span>
+-        </label>
++      <div class="wren-theme-columns">
++        <div>
++          <div class="wren-theme-label">Colouring mode</div>
++          ${[
++            {value: 0, label: 'No accent colour'},
++            {value: 1, label: 'Accent colour on tab bar'},
++            {value: 2, label: 'Accent colour on address bar'},
++            {value: 3, label: 'Unified'},
++          ].map(mode => html`
++            <label class="wren-radio">
++              <input type="radio" name="wren-coloring-mode"
++                  value="${mode.value}"
++                  .checked="${this.themeNumber_('wren.theme.coloring_mode') ===
++                              mode.value}"
++                  @change="${this.onThemeModeChange_}">
++              ${mode.label}
++            </label>`)}
++        </div>
++        <div>
++          <label class="wren-range">
++            <span class="wren-theme-label">Limit accent colour saturation</span>
++            <span>
++              <input type="range" min="0" max="100"
++                  data-pref="wren.theme.accent_saturation_limit"
++                  .value="${String(this.themeNumber_(
++                      'wren.theme.accent_saturation_limit'))}"
++                  @change="${this.onThemeRangeChange_}">
++              ${this.themeNumber_('wren.theme.accent_saturation_limit')} %
++            </span>
++          </label>
++          <label class="wren-range">
++            <span class="wren-theme-label">Colour contrast</span>
++            <span>
++              <input type="range" min="0" max="10"
++                  data-pref="wren.theme.contrast"
++                  .value="${String(this.themeNumber_('wren.theme.contrast'))}"
++                  @change="${this.onThemeRangeChange_}">
++              ${this.themeNumber_('wren.theme.contrast')}
++            </span>
++          </label>
++        </div>
+       </div>
+     </div>
+-    <settings-toggle-button class="hr"
+-        pref-key="wren.theme.accent_from_page"
+-        label="Get accent colour from webpage"
+-        sub-label="Uses the site's own colour, or the main colour of its icon.">
+-    </settings-toggle-button>
+-  </div>
++  </details>
+   <settings-toggle-button class="hr"
+       pref-key="wren.theme.incognito.enabled"
+       label="Separate theme for incognito windows"
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.css
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.css
+@@ -130,10 +130,6 @@
+   padding: 12px var(--cr-section-padding) 8px;
+ }
+ 
+-.wren-theme[dimmed] {
+-  opacity: 0.45;
+-}
+-
+ .wren-theme-label {
+   color: var(--cr-secondary-text-color);
+   display: block;
+@@ -148,13 +144,68 @@
+   justify-content: space-between;
+ }
+ 
+-.wren-theme-preset-row {
++.wren-picker {
+   display: flex;
++  flex: 1;
++  flex-direction: column;
++  min-width: 0;
++}
++
++.wren-swatches,
++.wren-row {
++  align-items: center;
++  display: flex;
+   flex-wrap: wrap;
+   gap: 8px;
++  margin-bottom: 14px;
+ }
+ 
+-.wren-theme-preset {
++.wren-swatches {
++  gap: 9px;
++  margin: 4px 0 10px;
++}
++
++.wren-dot {
++  border: none;
++  border-radius: 50%;
++  box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.35);
++  cursor: pointer;
++  flex: none;
++  height: 26px;
++  padding: 0;
++  transition: transform 160ms ease-out;
++  width: 26px;
++}
++
++.wren-dot:hover {
++  transform: scale(1.08);
++}
++
++.wren-dot[aria-checked='true'] {
++  outline: 2px solid var(--cr-primary-text-color);
++  outline-offset: 2px;
++}
++
++.wren-dot:focus-visible {
++  outline: 2px solid var(--cr-focus-outline-color);
++  outline-offset: 2px;
++}
++
++.wren-dot.system {
++  background: linear-gradient(135deg, #f6f2ee 50%, #2a2623 50%);
++}
++
++.wren-dot.custom {
++  background: conic-gradient(#c1575c, #e3ac38, #3eb489, #4691c3, #7873af,
++      #c1575c);
++}
++
++.wren-picked {
++  color: var(--cr-secondary-text-color);
++  margin-bottom: 14px;
++}
++
++.wren-pill {
+   align-items: center;
+   background: var(--cr-hover-background-color);
+   border: 1px solid var(--cr-separator-color);
+@@ -164,13 +215,46 @@
+   display: inline-flex;
+   font: inherit;
+   gap: 4px;
+-  padding: 6px 12px 6px 8px;
++  justify-content: center;
++  min-height: 30px;
++  padding: 0 12px;
+ }
+ 
+-.wren-theme-preset:hover {
+-  border-color: var(--cr-focus-outline-color);
++.wren-pill:hover {
++  border-color: var(--cr-checked-color);
+ }
+ 
++.wren-pill[aria-pressed='true'] {
++  border-color: var(--cr-checked-color);
++  box-shadow: inset 0 0 0 1px var(--cr-checked-color);
++}
++
++.wren-pill.dial {
++  padding: 0;
++  width: 30px;
++}
++
++.wren-pill.look {
++  padding-inline-start: 8px;
++}
++
++.wren-stop {
++  background: none;
++  border: none;
++  height: 30px;
++  padding: 0;
++  width: 34px;
++}
++
++.wren-stop::-webkit-color-swatch-wrapper {
++  padding: 0;
++}
++
++.wren-stop::-webkit-color-swatch {
++  border: 1px solid var(--cr-separator-color);
++  border-radius: 8px;
++}
++
+ .wren-swatch {
+   border: 1px solid rgba(127, 127, 127, 0.4);
+   border-radius: 50%;
+@@ -179,70 +263,125 @@
+   width: 12px;
+ }
+ 
+-/* A small window drawn in the chosen colours, like Vivaldi's thumbnail. */
+-.wren-theme-preview {
+-  background: var(--bg);
+-  border: 1px solid var(--cr-separator-color);
++/* A small Wren window in the chosen colours and layout. */
++.wren-window {
++  background: var(--frame);
+   border-radius: 10px;
++  box-shadow: 0 0 0 1px var(--cr-separator-color),
++      0 8px 20px -8px rgba(0, 0, 0, 0.4);
+   flex: none;
+-  height: 96px;
++  height: 148px;
++  margin-top: 4px;
+   overflow: hidden;
+-  width: 168px;
++  position: relative;
++  width: 212px;
+ }
+ 
+-.wren-theme-preview .preview-tabbar {
+-  background: color-mix(in srgb, var(--bg) 70%, black);
++.wren-window > div {
++  border-radius: 4px;
++  position: absolute;
++  transition: all 300ms cubic-bezier(0.22, 1, 0.36, 1);
++}
++
++.wren-window .lights {
+   display: flex;
+-  gap: 4px;
+-  height: 22px;
+-  padding: 5px 6px 0;
++  gap: 3px;
++  left: 7px;
++  top: 7px;
+ }
+ 
+-.wren-theme-preview .preview-tabbar span {
+-  background: color-mix(in srgb, var(--fg) 25%, transparent);
+-  border-radius: 4px 4px 0 0;
+-  width: 36px;
++.wren-window .lights i {
++  background: #ff5f57;
++  border-radius: 50%;
++  height: 5px;
++  width: 5px;
+ }
+ 
+-.wren-theme-preview .preview-tabbar span:first-child {
+-  background: var(--bg);
++.wren-window .lights i:nth-child(2) {
++  background: #febc2e;
+ }
+ 
+-.wren-theme-preview .preview-addressbar {
+-  background: var(--bg);
+-  padding: 5px 8px;
++.wren-window .lights i:nth-child(3) {
++  background: #28c840;
+ }
+ 
+-.wren-theme-preview .preview-addressbar span {
+-  background: color-mix(in srgb, var(--fg) 14%, var(--bg));
+-  border-radius: 4px;
+-  display: block;
+-  height: 10px;
++.wren-window .address {
++  background: var(--bar);
++  height: 11px;
++  left: 6px;
++  top: 19px;
++  width: 50px;
+ }
+ 
+-.wren-theme-preview[data-mode='1'] .preview-tabbar,
+-.wren-theme-preview[data-mode='3'] .preview-tabbar,
+-.wren-theme-preview[data-mode='2'] .preview-addressbar,
+-.wren-theme-preview[data-mode='3'] .preview-addressbar,
+-.wren-theme-preview[data-mode='1'] .preview-tabbar span:first-child,
+-.wren-theme-preview[data-mode='3'] .preview-tabbar span:first-child {
+-  background: var(--accent);
++.wren-window .tab {
++  background: color-mix(in srgb, var(--ink) 20%, transparent);
++  height: 5px;
++  left: 10px;
++  top: 54px;
++  width: 34px;
+ }
+ 
+-.wren-theme-preview .preview-page {
+-  background: color-mix(in srgb, var(--bg) 85%, white);
+-  height: 100%;
+-  padding: 8px;
++.wren-window .tab.active {
++  background: var(--bar);
++  height: 11px;
++  left: 6px;
++  top: 36px;
++  width: 50px;
+ }
+ 
+-.wren-theme-preview .preview-page span {
+-  background: var(--hl);
+-  border-radius: 3px;
+-  display: block;
+-  height: 8px;
+-  width: 40px;
++.wren-window .tab.three {
++  top: 65px;
++  width: 28px;
+ }
+ 
++.wren-window .page {
++  background: var(--page);
++  border-radius: 6px;
++  height: 136px;
++  left: 62px;
++  top: 6px;
++  width: 144px;
++}
++
++.wren-window[top] .address {
++  left: 30px;
++  top: 20px;
++  width: 152px;
++}
++
++.wren-window[top] .tab {
++  left: 84px;
++  top: 8px;
++}
++
++.wren-window[top] .tab.active {
++  left: 32px;
++  top: 5px;
++  width: 44px;
++}
++
++.wren-window[top] .tab.three {
++  left: 128px;
++}
++
++.wren-window[top] .page {
++  height: 106px;
++  left: 6px;
++  top: 36px;
++  width: 200px;
++}
++
++.wren-fine > summary {
++  cursor: pointer;
++  padding: 14px var(--cr-section-padding);
++}
++
++@media (max-width: 900px) {
++  .wren-window {
++    display: none;
++  }
++}
++
+ .wren-theme-colors {
+   display: grid;
+   gap: 12px;
+--- /dev/null
++++ b/chrome/browser/resources/settings/appearance_page/wren_palette.ts
+@@ -0,0 +1,130 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Wren: the theme picker's colours, the same as in setup
++// (components/helium_onboarding/src/lib/look.ts); keep the two in step.
++
++export type ThemeValue = string|number|boolean;
++export type ThemeValues = Record<string, ThemeValue>;
++
++// Ardia's profile colours (crates/ardia-theme/src/tokens.rs, Apache-2.0).
++export const SWATCHES = [
++  {name: 'Plum', hex: '#c07a98'},
++  {name: 'Blue', hex: '#4691c3'},
++  {name: 'Purple', hex: '#7873af'},
++  {name: 'Pink', hex: '#d37b8b'},
++  {name: 'Red', hex: '#c1575c'},
++  {name: 'Orange', hex: '#d87249'},
++  {name: 'Yellow', hex: '#e3ac38'},
++  {name: 'Green', hex: '#3eb489'},
++  {name: 'Neutral', hex: '#8e8e93'},
++];
++
++export const TEXTURES = [
++  {value: '', name: 'None'},
++  {value: 'grain', name: 'Grain'},
++  {value: 'sand', name: 'Sand'},
++  {value: 'denim', name: 'Denim'},
++  {value: 'tweed', name: 'Tweed'},
++];
++
++export const ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
++
++type Rgb = [number, number, number];
++
++function toRgb(hex: string): Rgb {
++  const v = parseInt(hex.slice(1), 16);
++  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
++}
++
++function toHex(rgb: number[]): string {
++  return '#' +
++      rgb.map(c => Math.round(c).toString(16).padStart(2, '0')).join('');
++}
++
++export function mix(hex: string, toward: string, amount: number): string {
++  const to = toRgb(toward);
++  return toHex(toRgb(hex).map((v, i) => v + (to[i] - v) * amount));
++}
++
++export function average(hexes: string[]): string {
++  const sum = [0, 0, 0];
++  for (const hex of hexes) {
++    toRgb(hex).forEach((v, i) => sum[i] += v);
++  }
++  return toHex(sum.map(v => v / hexes.length));
++}
++
++export function isDark(hex: string): boolean {
++  const [r, g, b] = toRgb(hex);
++  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
++}
++
++function luminance(hex: string): number {
++  const [r, g, b] = toRgb(hex).map(v => {
++    const c = v / 255;
++    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
++  }) as Rgb;
++  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
++}
++
++// `colour`, moved toward black or white until text in it reads on `page`.
++export function readable(colour: string, page: string): string {
++  const toward = isDark(page) ? '#ffffff' : '#000000';
++  for (let amount = 0; amount < 1; amount += 0.05) {
++    const candidate = mix(colour, toward, amount);
++    const [hi, lo] = [luminance(candidate), luminance(page)].sort(
++                         (a, b) => b - a) as [number, number];
++    if ((hi + 0.05) / (lo + 0.05) >= 4.6) {
++      return candidate;
++    }
++  }
++  return toward;
++}
++
++// A swatch becomes a soft two-stop gradient made for light or dark.
++export function swatchStops(hex: string, dark: boolean): string[] {
++  return dark ? [mix(hex, '#000000', 0.5), mix(hex, '#000000', 0.72)] :
++                [mix(hex, '#ffffff', 0.62), mix(hex, '#ffffff', 0.3)];
++}
++
++// The settings for a gradient. The window and toolbar take its average, which
++// is also how the browser knows the gradient is still wanted.
++export function gradientValues(stops: string[], accent: string): ThemeValues {
++  const base = average(stops);
++  const dark = isDark(base);
++  // Pages and menus only get a hint of the colour; the window has it in full.
++  const page =
++      dark ? mix(base, '#161413', 0.62) : mix(base, '#ffffff', 0.86);
++  return {
++    'wren.theme.background': page,
++    'wren.theme.foreground': dark ? '#f4f4f4' : '#1e1e1e',
++    'wren.theme.highlight': readable(accent, page),
++    'wren.theme.accent': base,
++    'wren.theme.coloring_mode': 3,
++    'wren.theme.accent_saturation_limit': 100,
++    'wren.theme.contrast': 2,
++    'wren.theme.gradient': stops.join(','),
++    'wren.theme.enabled': true,
++  };
++}
++
++// The saved gradient's stops, or none when another colour has replaced it.
++export function savedStops(prefs: ThemeValues): string[] {
++  const stops = String(prefs['wren.theme.gradient'] ?? '')
++                    .split(',')
++                    .map(s => s.trim())
++                    .filter(s => /^#[0-9a-f]{6}$/i.test(s))
++                    .slice(0, 3);
++  if (!stops.length || prefs['wren.theme.enabled'] !== true) {
++    return [];
++  }
++  const base = toRgb(average(stops));
++  const accent = String(prefs['wren.theme.accent'] ?? '');
++  if (!/^#[0-9a-f]{6}$/i.test(accent) ||
++      toRgb(accent).some((v, i) => Math.abs(v - base[i]) > 3)) {
++    return [];
++  }
++  return stops;
++}

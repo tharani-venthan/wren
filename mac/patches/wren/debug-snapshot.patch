@@ -1,0 +1,156 @@
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/wren_debug_snapshot.h
+@@ -0,0 +1,13 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_FRAME_WREN_DEBUG_SNAPSHOT_H_
++#define CHROME_BROWSER_UI_VIEWS_FRAME_WREN_DEBUG_SNAPSHOT_H_
++
++// Developer tool: with --wren-snapshot-dir=<folder>, saves a PNG of each
++// visible browser window every 1.5 seconds, read back from Wren's own
++// compositor. Does nothing without the switch. See wren_debug_snapshot.cc.
++void MaybeStartWrenDebugSnapshots();
++
++#endif  // CHROME_BROWSER_UI_VIEWS_FRAME_WREN_DEBUG_SNAPSHOT_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/wren_debug_snapshot.cc
+@@ -0,0 +1,100 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// A developer tool for checking Wren's window UI without screen recording
++// access: with --wren-snapshot-dir=<folder>, Wren saves a PNG of each visible
++// browser window every 1.5 seconds, read back from its own compositor (so no
++// screen capture permission is involved and nothing else on screen is seen).
++// Without the switch it does nothing.
++
++#include "chrome/browser/ui/views/frame/wren_debug_snapshot.h"
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/task/thread_pool.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "components/viz/common/frame_sinks/copy_output_request.h"
++#include "components/viz/common/frame_sinks/copy_output_result.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "ui/compositor/compositor.h"
++#include "ui/compositor/layer.h"
++#include "ui/gfx/codec/png_codec.h"
++#include "ui/views/widget/widget.h"
++
++namespace {
++
++constexpr char kSnapshotDirSwitch[] = "wren-snapshot-dir";
++
++void WritePng(base::FilePath path, std::vector<uint8_t> png) {
++  base::WriteFile(path, png);
++}
++
++void OnCopyResult(base::FilePath path,
++                  std::unique_ptr<viz::CopyOutputResult> result) {
++  if (result->IsEmpty()) {
++    return;
++  }
++  auto scoped_bitmap = result->ScopedAccessSkBitmap();
++  SkBitmap bitmap = scoped_bitmap.GetOutScopedBitmap();
++  if (bitmap.drawsNothing()) {
++    return;
++  }
++  std::optional<std::vector<uint8_t>> png =
++      gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, /*discard_transparency=*/true);
++  if (!png) {
++    return;
++  }
++  base::ThreadPool::PostTask(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&WritePng, path, std::move(*png)));
++}
++
++void SnapshotAllWindows(base::FilePath dir) {
++  int index = 0;
++  for (BrowserWindowInterface* browser : GetAllBrowserWindowInterfaces()) {
++    BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser);
++    views::Widget* widget = view ? view->GetWidget() : nullptr;
++    if (!widget || !widget->IsVisible() || !widget->GetCompositor()) {
++      continue;
++    }
++    ui::Layer* root = widget->GetCompositor()->root_layer();
++    if (!root) {
++      continue;
++    }
++    const base::FilePath path =
++        dir.AppendASCII("window-" + base::NumberToString(index++) + ".png");
++    auto request = std::make_unique<viz::CopyOutputRequest>(
++        viz::CopyOutputRequest::ResultFormat::RGBA,
++        viz::CopyOutputRequest::ResultDestination::kSystemMemory,
++        base::BindOnce(&OnCopyResult, path));
++    root->RequestCopyOfOutput(std::move(request));
++  }
++}
++
++}  // namespace
++
++void MaybeStartWrenDebugSnapshots() {
++  static bool started = false;
++  const base::CommandLine& command_line =
++      *base::CommandLine::ForCurrentProcess();
++  if (started || !command_line.HasSwitch(kSnapshotDirSwitch)) {
++    return;
++  }
++  started = true;
++  const base::FilePath dir = command_line.GetSwitchValuePath(kSnapshotDirSwitch);
++  static base::NoDestructor<base::RepeatingTimer> timer;
++  timer->Start(FROM_HERE, base::Milliseconds(1500),
++               base::BindRepeating(&SnapshotAllWindows, dir));
++}
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -3270,6 +3270,7 @@
+ source_set("top_container_view") {
+   public = [
+     "top_container_view.h",
++    "wren_debug_snapshot.h",
+     "wren_tab_stack_bar.h",
+     "wren_window_theme.h",
+   ]
+@@ -3284,6 +3285,7 @@
+ source_set("top_container_view_impl") {
+   sources = [
+     "top_container_view.cc",
++    "wren_debug_snapshot.cc",
+     "wren_tab_stack_bar.cc",
+     "wren_window_theme.cc",
+   ]
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ 
++#include "chrome/browser/ui/views/frame/wren_debug_snapshot.h"
+ #include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
+ 
+ #include <stdint.h>
+@@ -1072,6 +1073,8 @@
+   // Wren: tab stack bar, laid out between the tab row and the toolbar.
+   top_container_->AddChildView(
+       std::make_unique<WrenTabStackBar>(browser_.get()));
++  // Wren: developer window snapshots, only with --wren-snapshot-dir.
++  MaybeStartWrenDebugSnapshots();
+ 
+   toolbar_ = top_container_->AddChildView(
+       std::make_unique<ToolbarView>(browser_.get(), this));

@@ -1,0 +1,13 @@
+--- a/third_party/angle/BUILD.gn
++++ b/third_party/angle/BUILD.gn
+@@ -427,7 +427,9 @@
+   ldflags = [ "-Wl,--build-id" ]
+ }
+ 
+-_use_copy_compiler_dll = angle_has_build && is_win
++# Cross builds from macOS have no SDK redistributables; Windows 10 and later
++# ship d3dcompiler_47.dll in System32.
++_use_copy_compiler_dll = angle_has_build && is_win && host_os == "win"
+ 
+ if (_use_copy_compiler_dll) {
+   copy("copy_compiler_dll") {

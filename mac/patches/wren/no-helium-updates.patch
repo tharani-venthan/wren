@@ -1,0 +1,21 @@
+--- a/components/helium_services/helium_services_helpers.cc
++++ b/components/helium_services/helium_services_helpers.cc
+@@ -98,8 +98,17 @@
+ }
+ 
+ bool ShouldAccessUpdateService(const PrefService& prefs) {
+-  return ShouldAccessServices(prefs) &&
++#if defined(UPDATES_SUPPORTED)
++  // Wren: the default server publishes Helium, so an update from it would
++  // replace Wren. Until Wren has its own, only a server named on the command
++  // line is used.
++  return base::CommandLine::ForCurrentProcess()->HasSwitch(
++             kUpdateServerUrlCommandLine) &&
++         ShouldAccessServices(prefs) &&
+          prefs.GetBoolean(prefs::kHeliumUpdateFetchingEnabled);
++#else
++  return false;
++#endif
+ }
+ 
+ bool ShouldAccessComponentUpdateService(const PrefService& prefs) {

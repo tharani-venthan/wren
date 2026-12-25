@@ -1,0 +1,139 @@
+--- a/chrome/browser/ui/color/wren_theme.cc
++++ b/chrome/browser/ui/color/wren_theme.cc
+@@ -167,9 +167,54 @@
+     mixer[kColorSidePanelBackground] = {bg};
+     mixer[kColorFindBarBackground] = {field};
+ 
++    // Everything else (Settings and the other built-in pages, menus, popups
++    // and dialogs) paints with Chromium's shared system colours, which would
++    // otherwise stay Chromium's own grey. They follow the palette too:
++    // pages and popups sit on the background, cards and menus a step up.
++    const SkColor card = Raise(bg, 0.04f + 0.03f * k);
++    const SkColor raised = Raise(bg, 0.08f + 0.03f * k);
++    mixer[ui::kColorSysBase] = {bg};
++    mixer[ui::kColorSysBaseContainer] = {card};
++    mixer[ui::kColorSysBaseContainerElevated] = {raised};
++    mixer[ui::kColorSysSurface] = {bg};
++    mixer[ui::kColorSysSurface1] = {Raise(bg, 0.03f)};
++    mixer[ui::kColorSysSurface2] = {Raise(bg, 0.05f)};
++    mixer[ui::kColorSysSurface3] = {Raise(bg, 0.07f)};
++    mixer[ui::kColorSysSurface4] = {Raise(bg, 0.08f)};
++    mixer[ui::kColorSysSurface5] = {Raise(bg, 0.10f)};
++    mixer[ui::kColorSysSurfaceContainerLowest] = {window};
++    mixer[ui::kColorSysSurfaceContainerLow] = {Raise(bg, 0.02f)};
++    mixer[ui::kColorSysSurfaceContainer] = {card};
++    mixer[ui::kColorSysSurfaceContainerHigh] = {raised};
++    mixer[ui::kColorSysSurfaceContainerHighest] = {Raise(bg, 0.12f)};
++    mixer[ui::kColorSysSurfaceSection] = {card};
++    mixer[ui::kColorSysSurfaceVariant] = {Raise(bg, 0.12f)};
++    mixer[ui::kColorSysOnSurface] = {on_bg};
++    mixer[ui::kColorSysOnSurfaceSecondary] = {
++        color_utils::AlphaBlend(on_bg, bg, 0.80f)};
++    mixer[ui::kColorSysOnSurfaceVariant] = {
++        color_utils::AlphaBlend(on_bg, bg, 0.75f)};
++    mixer[ui::kColorSysOnSurfaceSubtle] = {
++        color_utils::AlphaBlend(on_bg, bg, 0.65f)};
++    mixer[ui::kColorSysNeutralContainer] = {raised};
++    mixer[ui::kColorSysNeutralOutline] = {
++        color_utils::AlphaBlend(on_bg, bg, 0.28f)};
++    mixer[ui::kColorSysDivider] = {color_utils::AlphaBlend(on_bg, bg, 0.14f)};
++    const SkColor tonal = color_utils::AlphaBlend(spec_.highlight, bg, 0.28f);
++    mixer[ui::kColorSysTonalContainer] = {tonal};
++    mixer[ui::kColorSysOnTonalContainer] = {ReadableOn(tonal, spec_.foreground)};
++    mixer[ui::kColorSysTonalOutline] = {
++        color_utils::AlphaBlend(spec_.highlight, bg, 0.5f)};
++    mixer[kColorWebuiPageBackground] = {bg};
++    mixer[kColorSettingsWebuiPageBackground] = {bg};
++    mixer[kColorWebuiCardBackground] = {card};
++
+     // Highlight: focus rings, selection and primary buttons.
+     mixer[ui::kColorSysPrimary] = {spec_.highlight};
++    // Text, icons and switch knobs on the highlight.
++    mixer[ui::kColorSysOnPrimary] = {ReadableOn(spec_.highlight, bg)};
+     mixer[ui::kColorFocusableBorderFocused] = {spec_.highlight};
++    mixer[ui::kColorSysStateFocusRing] = {spec_.highlight};
+     mixer[ui::kColorTextSelectionBackground] = {
+         color_utils::AlphaBlend(spec_.highlight, field, 0.45f)};
+   }
+--- a/ui/webui/resources/css/md_colors.css
++++ b/ui/webui/resources/css/md_colors.css
+@@ -5,7 +5,7 @@
+ html {
+   /* This is a custom, Chrome-specific color that does not have a --paper or
+    * --google equivalent. */
+-  --md-background-color: rgb(248, 249, 250);
++  --md-background-color: var(--color-sys-base, rgb(248, 249, 250));
+   --md-loading-message-color: #6e6e6e;
+   --md-toolbar-height: 56px;
+   --md-toolbar-border: 1px solid #e0e0e0;
+@@ -13,7 +13,7 @@
+ 
+ @media (prefers-color-scheme: dark) {
+   html {
+-    --md-background-color: rgb(32, 33, 36);  /* --google-grey-900 */
++    --md-background-color: var(--color-sys-base, rgb(32, 33, 36));
+     --md-loading-message-color: #9AA0A6;  /* --google-grey-500 */
+     /* --cr-separator-line */
+     --md-toolbar-border: 1px solid rgba(255, 255, 255, .1);
+--- a/ui/webui/resources/cr_elements/cr_shared_vars.css
++++ b/ui/webui/resources/cr_elements/cr_shared_vars.css
+@@ -104,7 +104,7 @@
+   --google-yellow-700-rgb: 240, 147, 0;  /* #f09300 */
+   --google-yellow-700: rgb(var(--google-yellow-700-rgb));
+ 
+-  --cr-card-background-color: white;
++  --cr-card-background-color: var(--color-sys-base-container, white);
+ 
+   /* Vars to help define --cr-elevation-* vars. Components should use the
+    * --cr-elevation-* variables instead of these colors directly. */
+@@ -132,7 +132,7 @@
+   --cr-form-field-label-color: var(--google-grey-700);
+   --cr-hairline-rgb: 0, 0, 0;
+   --cr-iph-anchor-highlight-color: rgba(var(--google-blue-600-rgb), 0.1);
+-  --cr-menu-background-color: white;
++  --cr-menu-background-color: var(--color-sys-base-container-elevated, white);
+   --cr-menu-background-focus-color: var(--google-grey-400);
+   --cr-menu-shadow: var(--cr-elevation-1);
+   --cr-separator-color: rgba(0, 0, 0, .06);
+@@ -317,7 +317,7 @@
+     --cr-fallback-color-on-secondary-container: var(--google-blue-500);
+     --cr-fallback-color-neutral-container: rgb(40, 40, 40);
+     --cr-fallback-color-neutral-outline: rgb(117, 117, 117);
+-    --cr-fallback-color-surface: rgb(31, 31, 31);
++    --cr-fallback-color-surface: var(--color-sys-surface, rgb(31, 31, 31));
+     --cr-fallback-color-surface1: rgb(39, 40, 42);
+     --cr-fallback-color-surface2: rgb(45, 47, 49);
+     --cr-fallback-color-surface3: rgb(51, 52, 56);
+@@ -344,12 +344,14 @@
+     --cr-fallback-color-state-ripple-primary-rgb_: var(--google-blue-500-rgb);
+     --cr-fallback-color-base-container: rgba(40, 40, 40, 1);
+ 
+-    --cr-card-background-color: var(--google-grey-900-white-4-percent);
++    --cr-card-background-color: var(--color-sys-base-container,
++        var(--google-grey-900-white-4-percent));
+     --cr-focused-item-color: var(--google-grey-800);
+     --cr-form-field-label-color: var(--dark-secondary-color);
+     --cr-hairline-rgb: 255, 255, 255;
+     --cr-iph-anchor-highlight-color: rgba(var(--google-grey-100-rgb), 0.1);
+-    --cr-menu-background-color: var(--google-grey-900);
++    --cr-menu-background-color: var(--color-sys-base-container-elevated,
++        var(--google-grey-900));
+     --cr-menu-background-focus-color: var(--google-grey-700);
+     --cr-menu-background-sheen: rgba(255, 255, 255, .06);  /* Only dark mode. */
+     --cr-menu-shadow: rgba(0, 0, 0, .3) 0 1px 2px 0,
+--- a/chrome/browser/ui/views/frame/wren_window_theme.cc
++++ b/chrome/browser/ui/views/frame/wren_window_theme.cc
+@@ -23,8 +23,11 @@
+ WrenWindowTheme::WrenWindowTheme(BrowserWindowInterface* browser,
+                                  base::RepeatingClosure on_changed)
+     : browser_(browser), on_changed_(std::move(on_changed)) {
+-  if (browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+-    return;  // Apps and popups keep their own colours.
++  // Popups (Settings in its own window, and sites' pop-up windows) follow
++  // the theme too; installed apps keep their own colours.
++  if (browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL &&
++      browser_->GetType() != BrowserWindowInterface::TYPE_POPUP) {
++    return;
+   }
+   pref_change_registrar_.Init(browser_->GetProfile()->GetPrefs());
+   for (const char* pref : wren_theme::kAllPrefs) {

@@ -1,0 +1,494 @@
+--- /dev/null
++++ b/ui/views/layout/wren_corner_cap.h
+@@ -0,0 +1,21 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef UI_VIEWS_LAYOUT_WREN_CORNER_CAP_H_
++#define UI_VIEWS_LAYOUT_WREN_CORNER_CAP_H_
++
++#include "ui/views/views_export.h"
++
++namespace views {
++
++// Wren's "Corner rounding" setting, as in Vivaldi: one value that limits how
++// rounded every corner in the browser's own UI is, from 0 (sharp) up. A
++// negative cap means no limit (the normal look). Defined in
++// layout_provider.cc.
++VIEWS_EXPORT void SetWrenCornerRadiusCap(int cap);
++VIEWS_EXPORT int WrenCapCornerRadius(int radius);
++
++}  // namespace views
++
++#endif  // UI_VIEWS_LAYOUT_WREN_CORNER_CAP_H_
+--- a/ui/views/layout/layout_provider.cc
++++ b/ui/views/layout/layout_provider.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "ui/views/layout/layout_provider.h"
+ 
++#include <limits>
++
++#include "ui/views/layout/wren_corner_cap.h"
++
+ #include <algorithm>
+ 
+ #include "base/containers/fixed_flat_map.h"
+@@ -17,7 +21,19 @@
+ namespace views {
+ 
+ namespace {
++int g_wren_corner_cap = -1;
++}  // namespace
+ 
++void SetWrenCornerRadiusCap(int cap) {
++  g_wren_corner_cap = cap;
++}
++
++int WrenCapCornerRadius(int radius) {
++  return g_wren_corner_cap < 0 ? radius : std::min(radius, g_wren_corner_cap);
++}
++
++namespace {
++
+ LayoutProvider* g_layout_delegate = nullptr;
+ 
+ }  // namespace
+@@ -190,17 +206,20 @@
+ 
+ int LayoutProvider::GetCornerRadiusMetric(Emphasis emphasis,
+                                           const gfx::Size& size) const {
+-  switch (emphasis) {
+-    case Emphasis::kNone:
+-      return 0;
+-    case Emphasis::kLow:
+-    case Emphasis::kMedium:
+-      return 4;
+-    case Emphasis::kHigh:
+-      return 8;
+-    case Emphasis::kMaximum:
+-      return std::min(size.width(), size.height()) / 2;
+-  }
++  // Wren: corner rounding setting.
++  return WrenCapCornerRadius([&]() -> int {
++    switch (emphasis) {
++      case Emphasis::kNone:
++        return 0;
++      case Emphasis::kLow:
++      case Emphasis::kMedium:
++        return 4;
++      case Emphasis::kHigh:
++        return 8;
++      case Emphasis::kMaximum:
++        return std::min(size.width(), size.height()) / 2;
++    }
++  }());
+ }
+ 
+ ShapeSysTokens GetShapeSysToken(ShapeContextToken id) {
+@@ -245,24 +264,27 @@
+ 
+ int LayoutProvider::GetCornerRadiusMetric(ShapeSysTokens token,
+                                           const gfx::Size& size) const {
+-  switch (token) {
+-    case ShapeSysTokens::kXSmall:
+-      return 4;
+-    case ShapeSysTokens::kMSmall:
+-      return 7;
+-    case ShapeSysTokens::kSmall:
+-      return 8;
+-    case ShapeSysTokens::kMediumSmall:
+-      return 12;
+-    case ShapeSysTokens::kMedium:
+-      return 16;
+-    case ShapeSysTokens::kLarge:
+-      return 24;
+-    case ShapeSysTokens::kFull:
+-      return std::min(size.width(), size.height()) / 2;
+-    default:
+-      return 0;
+-  }
++  // Wren: corner rounding setting.
++  return WrenCapCornerRadius([&]() -> int {
++    switch (token) {
++      case ShapeSysTokens::kXSmall:
++        return 4;
++      case ShapeSysTokens::kMSmall:
++        return 7;
++      case ShapeSysTokens::kSmall:
++        return 8;
++      case ShapeSysTokens::kMediumSmall:
++        return 12;
++      case ShapeSysTokens::kMedium:
++        return 16;
++      case ShapeSysTokens::kLarge:
++        return 24;
++      case ShapeSysTokens::kFull:
++        return std::min(size.width(), size.height()) / 2;
++      default:
++        return 0;
++    }
++  }());
+ }
+ 
+ }  // namespace views
+--- a/chrome/browser/ui/views/chrome_layout_provider.cc
++++ b/chrome/browser/ui/views/chrome_layout_provider.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+ 
++#include "ui/views/layout/wren_corner_cap.h"
++
+ #include <algorithm>
+ 
+ #include "base/containers/fixed_flat_map.h"
+@@ -348,28 +350,31 @@
+ 
+ int ChromeLayoutProvider::GetCornerRadiusMetric(views::ShapeContextToken token,
+                                                 const gfx::Size& size) const {
+-  CHECK_GE(token, views::kShapeContextTokenStart, base::NotFatalUntil::M162);
+-  CHECK_LT(token, kChromeShapeContextTokenEnd, base::NotFatalUntil::M162);
+-
+-  if (token < views::ShapeContextTokens::kShapeContextTokenEnd) {
+-    return LayoutProvider::GetCornerRadiusMetric(token, size);
+-  }
+-
+-  switch (token) {
+-    case kSidePanelContentRadius:
+-    case kRecentActivityContainerRadius:
+-    case kActionAppMenuFooterButtonCornerRadius:
+-    case kFeatureFirstRunInfoBoxRoundedBorderRadius:
+-    case kActionAppMenuContainerCornerRadius:
+-    case kActionAppMenuBlockEntryCornerRadius:
+-    case kExtensionsMenuButtonRadius:
+-    case kFindBarViewRadius:
+-    case kOmniboxExpandedRadius:
+-      return GetCornerRadiusMetric(GetShapeSysToken(token));
+-    case kRecentActivityFaviconContainerRadius:
+-      return 9;
+-    case kActionAppMenuDividerAdjacentCornerRadius:
+-      return 2;
+-  }
+-  NOTREACHED();
++  // Wren: corner rounding setting.
++  return views::WrenCapCornerRadius([&]() -> int {
++    CHECK_GE(token, views::kShapeContextTokenStart, base::NotFatalUntil::M162);
++    CHECK_LT(token, kChromeShapeContextTokenEnd, base::NotFatalUntil::M162);
++  
++    if (token < views::ShapeContextTokens::kShapeContextTokenEnd) {
++      return LayoutProvider::GetCornerRadiusMetric(token, size);
++    }
++  
++    switch (token) {
++      case kSidePanelContentRadius:
++      case kRecentActivityContainerRadius:
++      case kActionAppMenuFooterButtonCornerRadius:
++      case kFeatureFirstRunInfoBoxRoundedBorderRadius:
++      case kActionAppMenuContainerCornerRadius:
++      case kActionAppMenuBlockEntryCornerRadius:
++      case kExtensionsMenuButtonRadius:
++      case kFindBarViewRadius:
++      case kOmniboxExpandedRadius:
++        return GetCornerRadiusMetric(GetShapeSysToken(token));
++      case kRecentActivityFaviconContainerRadius:
++        return 9;
++      case kActionAppMenuDividerAdjacentCornerRadius:
++        return 2;
++    }
++    NOTREACHED();
++  }());
+ }
+--- a/chrome/browser/ui/tabs/tab_style.cc
++++ b/chrome/browser/ui/tabs/tab_style.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ 
++#include "ui/views/layout/wren_corner_cap.h"
++
+ #include <array>
+ 
+ #include "chrome/browser/ui/layout_constants.h"
+@@ -115,12 +117,13 @@
+   return min_inactive_width;
+ }
+ 
++// Wren: follows the corner rounding setting.
+ int TabStyle::GetTopCornerRadius() const {
+-  return 8;
++  return views::WrenCapCornerRadius(8);
+ }
+ 
+ int TabStyle::GetBottomCornerRadius() const {
+-  return 8;
++  return views::WrenCapCornerRadius(8);
+ }
+ 
+ int TabStyle::GetBottomExtensionWidth() const {
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/layout_constants.h"
+ 
++#include "ui/views/layout/wren_corner_cap.h"
++
+ #include <utility>
+ 
+ #include "base/notreached.h"
+@@ -77,7 +79,7 @@
+     case LayoutConstant::kLocationBarChildInternalSpacing:
+       return touch_ui ? 10 : (spacious ? 4 : 7);
+     case LayoutConstant::kLocationBarChildCornerRadius:
+-      return 6;
++      return views::WrenCapCornerRadius(6);
+     case LayoutConstant::kLocationBarChipIconSize:
+       return 16;
+     case LayoutConstant::kLocationBarChipPadding:
+@@ -185,10 +187,13 @@
+       return 20;
+     case LayoutConstant::kDownloadIconSize:
+       return 20;
++    // Wren: these follow the corner rounding setting; vertical tabs use 10,
++    // as Zen does on macOS.
+     case LayoutConstant::kMainBackgroundRegionCornerRadius:
+     case LayoutConstant::kToolbarCornerRadius:
++      return views::WrenCapCornerRadius(8);
+     case LayoutConstant::kVerticalTabCornerRadius:
+-      return 8;
++      return views::WrenCapCornerRadius(10);
+     case LayoutConstant::kVerticalTabHeight:
+       // Spacious density matches the height of horizontal tabs.
+       // Wren: roomier rows, like Zen's sidebar.
+--- a/chrome/browser/ui/color/wren_theme.h
++++ b/chrome/browser/ui/color/wren_theme.h
+@@ -43,13 +43,16 @@
+ inline constexpr char kIncognitoForeground[] =
+     "wren.theme.incognito.foreground";
+ inline constexpr char kIncognitoAccent[] = "wren.theme.incognito.accent";
++// 0-12: how rounded corners are, as in Vivaldi; 12 is the normal look.
++inline constexpr char kCornerRadius[] = "wren.theme.corner_radius";
++inline constexpr int kCornerRadiusMax = 12;
+ 
+ inline constexpr const char* kAllPrefs[] = {
+     kEnabled,          kBackground,          kForeground,
+     kHighlight,        kAccent,              kColoringMode,
+     kAccentFromPage,   kAccentSaturationLimit, kContrast,
+     kIncognitoEnabled, kIncognitoBackground, kIncognitoForeground,
+-    kIncognitoAccent,
++    kIncognitoAccent,  kCornerRadius,
+ };
+ 
+ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+--- a/chrome/browser/ui/color/wren_theme.cc
++++ b/chrome/browser/ui/color/wren_theme.cc
+@@ -191,6 +191,7 @@
+   registry->RegisterStringPref(kIncognitoBackground, "#1d1a2b");
+   registry->RegisterStringPref(kIncognitoForeground, "#ffffff");
+   registry->RegisterStringPref(kIncognitoAccent, "#6f4ad8");
++  registry->RegisterIntegerPref(kCornerRadius, kCornerRadiusMax);
+ }
+ 
+ bool WantsPageAccent(const PrefService& prefs, bool incognito) {
+--- a/chrome/browser/ui/views/frame/wren_window_theme.h
++++ b/chrome/browser/ui/views/frame/wren_window_theme.h
+@@ -61,6 +61,7 @@
+   std::optional<wren_theme::Spec> spec_;
+   scoped_refptr<ui::ColorProviderKey::ThemeInitializerSupplier> supplier_;
+   bool is_dark_ = false;
++  int applied_corner_cap_ = -1;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_WREN_WINDOW_THEME_H_
+--- a/chrome/browser/ui/views/frame/wren_window_theme.cc
++++ b/chrome/browser/ui/views/frame/wren_window_theme.cc
+@@ -18,6 +18,7 @@
+ #include "ui/gfx/color_analysis.h"
+ #include "ui/gfx/color_utils.h"
+ #include "ui/gfx/image/image.h"
++#include "ui/views/layout/wren_corner_cap.h"
+ 
+ WrenWindowTheme::WrenWindowTheme(BrowserWindowInterface* browser,
+                                  base::RepeatingClosure on_changed)
+@@ -74,6 +75,16 @@
+ void WrenWindowTheme::Update() {
+   const PrefService& prefs = *browser_->GetProfile()->GetPrefs();
+   const bool incognito = browser_->GetProfile()->IsIncognitoProfile();
++
++  // Corner rounding applies to the whole browser UI, theme on or off.
++  const int radius = prefs.GetInteger(wren_theme::kCornerRadius);
++  const int cap = radius >= wren_theme::kCornerRadiusMax ? -1 : radius;
++  if (cap != applied_corner_cap_) {
++    applied_corner_cap_ = cap;
++    views::SetWrenCornerRadiusCap(cap);
++    on_changed_.Run();
++  }
++
+   std::optional<SkColor> page_accent;
+   if (wren_theme::WantsPageAccent(prefs, incognito)) {
+     page_accent = PageAccent();
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -240,7 +240,7 @@
+   }
+   for (const char* pref :
+        {"wren.theme.coloring_mode", "wren.theme.accent_saturation_limit",
+-        "wren.theme.contrast"}) {
++        "wren.theme.contrast", "wren.theme.corner_radius"}) {
+     (*s_allowlist)[pref] = settings_api::PrefType::kNumber;
+   }
+   for (const char* pref :
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
+@@ -139,7 +139,7 @@
+     'wren.theme.accent_from_page', 'wren.theme.accent_saturation_limit',
+     'wren.theme.contrast', 'wren.theme.incognito.enabled',
+     'wren.theme.incognito.background', 'wren.theme.incognito.foreground',
+-    'wren.theme.incognito.accent',
++    'wren.theme.incognito.accent', 'wren.theme.corner_radius',
+   ];
+ 
+   private loadThemePrefs_() {
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.html.ts
+@@ -85,7 +85,18 @@
+   </div>
+ </settings-section>
+ <settings-section page-title="Theme">
+-  <settings-toggle-button
++  <label class="wren-range wren-corners">
++    <span class="wren-theme-label">Corner rounding</span>
++    <span>
++      <span class="wren-corner-end">Sharp</span>
++      <input type="range" min="0" max="12"
++          data-pref="wren.theme.corner_radius"
++          .value="${String(this.themeNumber_('wren.theme.corner_radius'))}"
++          @change="${this.onThemeRangeChange_}">
++      <span class="wren-corner-end">Rounded</span>
++    </span>
++  </label>
++  <settings-toggle-button class="hr"
+       pref-key="wren.theme.enabled"
+       label="Use a custom theme"
+       sub-label="Your own window colours, in place of the standard look.">
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.css
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.css
+@@ -303,4 +303,13 @@
+   accent-color: var(--cr-checked-color);
+   vertical-align: middle;
+   width: 70%;
++}
++
++.wren-corners {
++  padding: 12px var(--cr-section-padding) 4px;
+ }
++
++.wren-corner-end {
++  color: var(--cr-secondary-text-color);
++  font-size: 12px;
++}
+--- a/components/helium_onboarding/src/pages/Style.svelte
++++ b/components/helium_onboarding/src/pages/Style.svelte
+@@ -167,14 +167,20 @@
+                     <button
+                         class="choice chip"
+                         class:selected={rounded}
+-                        onclick={() => setPref("browser.rounded_frame" as any, true as any)}
++                        onclick={() => {
++                            setPref("browser.rounded_frame" as any, true as any);
++                            setWrenPref("wren.theme.corner_radius", 12);
++                        }}
+                     >
+                         <span class="corner rounded"></span> Rounded
+                     </button>
+                     <button
+                         class="choice chip"
+                         class:selected={!rounded}
+-                        onclick={() => setPref("browser.rounded_frame" as any, false as any)}
++                        onclick={() => {
++                            setPref("browser.rounded_frame" as any, false as any);
++                            setWrenPref("wren.theme.corner_radius", 0);
++                        }}
+                     >
+                         <span class="corner sharp"></span> Sharp
+                     </button>
+--- a/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
+@@ -26,6 +26,7 @@
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/views/background.h"
++#include "ui/views/layout/wren_corner_cap.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/layout/box_layout.h"
+ #include "ui/views/view_utils.h"
+@@ -162,7 +163,8 @@
+       const bool is_active = static_cast<int>(i) == active;
+       if (is_active) {
+         button->SetBackground(views::CreateRoundedRectBackground(
+-            kColorTabBackgroundActiveFrameActive, kButtonRadius));
++            kColorTabBackgroundActiveFrameActive,
++            views::WrenCapCornerRadius(kButtonRadius)));
+       }
+       if (const ui::ColorProvider* colors = GetColorProvider()) {
+         const SkColor text = colors->GetColor(
+--- a/chrome/browser/ui/views/tabs/tab_group_header.cc
++++ b/chrome/browser/ui/views/tabs/tab_group_header.cc
+@@ -72,6 +72,7 @@
+ #include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/background.h"
++#include "ui/views/layout/wren_corner_cap.h"
+ #include "ui/views/border.h"
+ #include "ui/views/controls/focus_ring.h"
+ #include "ui/views/controls/highlight_path_generator.h"
+@@ -913,7 +914,7 @@
+     title_chip_->SetBackground(views::CreateRoundedRectBackground(
+         frame_active ? kColorTabBackgroundActiveFrameActive
+                      : kColorTabBackgroundActiveFrameInactive,
+-        8.0f));
++        views::WrenCapCornerRadius(8)));
+   } else {
+     title_chip_->SetBackground(nullptr);
+   }
+@@ -937,7 +938,7 @@
+   wren_stack_count_->SetText(
+       base::NumberToString16(static_cast<int>(range.length())));
+   wren_stack_count_->SetBackground(
+-      views::CreateRoundedRectBackground(color_, 8.0f));
++      views::CreateRoundedRectBackground(color_, views::WrenCapCornerRadius(8)));
+   wren_stack_count_->SetEnabledColor(color_utils::IsDark(color_)
+                                          ? SK_ColorWHITE
+                                          : SkColorSetRGB(0x1F, 0x1F, 0x1F));
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
+@@ -52,7 +52,7 @@
+ constexpr char kActiveWorkspacePref[] = "wren.workspaces.active";
+ 
+ constexpr int kButtonSize = 26;
+-constexpr int kButtonSpacing = 4;
++constexpr int kButtonSpacing = 3;
+ 
+ enum MenuCommand {
+   kRename = 1,
+@@ -117,7 +117,8 @@
+   // `current` draws the dot on a soft pill: the workspace on screen.
+   WorkspaceDot(PressedCallback callback, bool current)
+       : views::Button(std::move(callback)), current_(current) {
+-    SetPreferredSize(gfx::Size(current ? kButtonSize : 18, kButtonSize));
++    // Zen: 25-wide buttons, 6pt dots at half opacity.
++    SetPreferredSize(gfx::Size(current ? kButtonSize : 22, kButtonSize));
+   }
+ 
+   void OnThemeChanged() override {
+@@ -143,7 +144,7 @@
+     }
+     const SkColor color =
+         colors->GetColor(kColorTabForegroundInactiveFrameActive);
+-    flags.setColor(SkColorSetA(color, GetState() == STATE_HOVERED ? 0xFF : 0x99));
++    flags.setColor(SkColorSetA(color, GetState() == STATE_HOVERED ? 0xFF : 0x80));
+     canvas->DrawCircle(gfx::PointF(width() / 2.0f, height() / 2.0f),
+                        GetState() == STATE_HOVERED ? 4.0f : 3.0f, flags);
+   }

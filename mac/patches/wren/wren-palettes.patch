@@ -1,0 +1,233 @@
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
+@@ -93,25 +93,38 @@
+       },
+     },
+     {
+-      name: 'Wren Light',
++      name: 'Eurasian Wren',
+       values: {
+-        'wren.theme.background': '#f3f3f3',
+-        'wren.theme.foreground': '#1f1f1f',
+-        'wren.theme.highlight': '#2f6fde',
+-        'wren.theme.accent': '#d8d8dc',
++        'wren.theme.background': '#faf6f0',
++        'wren.theme.foreground': '#2e2418',
++        'wren.theme.highlight': '#9a5b2e',
++        'wren.theme.accent': '#e9dfd2',
+         'wren.theme.coloring_mode': 0,
+         'wren.theme.accent_from_page': false,
+         'wren.theme.accent_saturation_limit': 100,
+-        'wren.theme.contrast': 3,
++        'wren.theme.contrast': 1,
+       },
+     },
+     {
+-      name: 'Wren Dark',
++      name: 'Cactus Wren',
+       values: {
+-        'wren.theme.background': '#1c1c1e',
+-        'wren.theme.foreground': '#f2f2f2',
+-        'wren.theme.highlight': '#4d8df6',
+-        'wren.theme.accent': '#3a3a3c',
++        'wren.theme.background': '#f7f0e4',
++        'wren.theme.foreground': '#2a241c',
++        'wren.theme.highlight': '#b4532a',
++        'wren.theme.accent': '#6b5640',
++        'wren.theme.coloring_mode': 1,
++        'wren.theme.accent_from_page': false,
++        'wren.theme.accent_saturation_limit': 100,
++        'wren.theme.contrast': 2,
++      },
++    },
++    {
++      name: 'Dusk Wren',
++      values: {
++        'wren.theme.background': '#201a15',
++        'wren.theme.foreground': '#f3ebe2',
++        'wren.theme.highlight': '#d39a63',
++        'wren.theme.accent': '#15110e',
+         'wren.theme.coloring_mode': 0,
+         'wren.theme.accent_from_page': false,
+         'wren.theme.accent_saturation_limit': 100,
+@@ -119,15 +132,15 @@
+       },
+     },
+     {
+-      name: 'Paper',
++      name: 'Fairy Wren',
+       values: {
+-        'wren.theme.background': '#f4efe6',
+-        'wren.theme.foreground': '#2b2620',
+-        'wren.theme.highlight': '#b55d2a',
+-        'wren.theme.accent': '#d9822b',
+-        'wren.theme.coloring_mode': 1,
++        'wren.theme.background': '#151c2a',
++        'wren.theme.foreground': '#eaf1ff',
++        'wren.theme.highlight': '#7db8ff',
++        'wren.theme.accent': '#1d5fd6',
++        'wren.theme.coloring_mode': 2,
+         'wren.theme.accent_from_page': false,
+-        'wren.theme.accent_saturation_limit': 80,
++        'wren.theme.accent_saturation_limit': 100,
+         'wren.theme.contrast': 4,
+       },
+     },
+--- a/components/helium_onboarding/src/pages/Style.svelte
++++ b/components/helium_onboarding/src/pages/Style.svelte
+@@ -39,30 +39,58 @@
+     const looks: Look[] = [
+         { name: "System", swatch: ["#f3f3f3", "#131313"], values: null },
+         {
+-            name: "Light",
+-            swatch: ["#f3f3f3", "#d8d8dc"],
++            name: "Eurasian Wren",
++            swatch: ["#faf6f0", "#9a5b2e"],
+             values: {
+-                "wren.theme.background": "#f3f3f3",
+-                "wren.theme.foreground": "#1f1f1f",
+-                "wren.theme.highlight": "#2f6fde",
+-                "wren.theme.accent": "#d8d8dc",
++                "wren.theme.background": "#faf6f0",
++                "wren.theme.foreground": "#2e2418",
++                "wren.theme.highlight": "#9a5b2e",
++                "wren.theme.accent": "#e9dfd2",
+                 "wren.theme.coloring_mode": 0,
+                 "wren.theme.accent_from_page": false,
++                "wren.theme.contrast": 1,
+             },
+         },
+         {
+-            name: "Dark",
+-            swatch: ["#1c1c1e", "#3a3a3c"],
++            name: "Cactus Wren",
++            swatch: ["#f7f0e4", "#6b5640"],
+             values: {
+-                "wren.theme.background": "#1c1c1e",
+-                "wren.theme.foreground": "#f2f2f2",
+-                "wren.theme.highlight": "#4d8df6",
+-                "wren.theme.accent": "#3a3a3c",
++                "wren.theme.background": "#f7f0e4",
++                "wren.theme.foreground": "#2a241c",
++                "wren.theme.highlight": "#b4532a",
++                "wren.theme.accent": "#6b5640",
++                "wren.theme.coloring_mode": 1,
++                "wren.theme.accent_from_page": false,
++                "wren.theme.contrast": 2,
++            },
++        },
++        {
++            name: "Dusk Wren",
++            swatch: ["#201a15", "#d39a63"],
++            values: {
++                "wren.theme.background": "#201a15",
++                "wren.theme.foreground": "#f3ebe2",
++                "wren.theme.highlight": "#d39a63",
++                "wren.theme.accent": "#15110e",
+                 "wren.theme.coloring_mode": 0,
+                 "wren.theme.accent_from_page": false,
++                "wren.theme.contrast": 4,
+             },
+         },
+         {
++            name: "Fairy Wren",
++            swatch: ["#151c2a", "#1d5fd6"],
++            values: {
++                "wren.theme.background": "#151c2a",
++                "wren.theme.foreground": "#eaf1ff",
++                "wren.theme.highlight": "#7db8ff",
++                "wren.theme.accent": "#1d5fd6",
++                "wren.theme.coloring_mode": 2,
++                "wren.theme.accent_from_page": false,
++                "wren.theme.contrast": 4,
++            },
++        },
++        {
+             name: "Dark-Side",
+             swatch: ["#242424", "#c91616"],
+             values: {
+@@ -74,18 +102,6 @@
+                 "wren.theme.accent_from_page": true,
+             },
+         },
+-        {
+-            name: "Paper",
+-            swatch: ["#f4efe6", "#d9822b"],
+-            values: {
+-                "wren.theme.background": "#f4efe6",
+-                "wren.theme.foreground": "#2b2620",
+-                "wren.theme.highlight": "#b55d2a",
+-                "wren.theme.accent": "#d9822b",
+-                "wren.theme.coloring_mode": 1,
+-                "wren.theme.accent_from_page": false,
+-            },
+-        },
+     ];
+ 
+     let chosenLook = $state("System");
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+@@ -26,7 +26,8 @@
+ constexpr int kFocusedHeadersGap = 2;
+ 
+ int GetGroupHeaderHeight() {
+-  return IsSpaciousUiDensity() ? kGroupHeaderHeight + 4 : kGroupHeaderHeight;
++  // Wren: as tall as a tab row, so a stack's header lines up with its tabs.
++  return GetLayoutConstant(LayoutConstant::kVerticalTabHeight);
+ }
+ }  // namespace
+ 
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+@@ -635,8 +635,17 @@
+     }
+     return normal_bg;
+   }
+-  return GetColorProvider()->GetColor(
++  const SkColor group_color = GetColorProvider()->GetColor(
+       GetTabGroupTabStripColorId(tab_group_visual_data_.color(), frame_active));
++  // Wren: in the sidebar a group (stack) header is a soft tint of its colour
++  // on the sidebar, like a tab row, rather than a solid bar that fights the
++  // theme. Its colour still shows in the line beside its tabs.
++  if (orientation_ == TabStripOrientation::kVertical) {
++    const SkColor sidebar = GetColorProvider()->GetColor(
++        frame_active ? ui::kColorFrameActive : ui::kColorFrameInactive);
++    return color_utils::AlphaBlend(group_color, sidebar, 0.22f);
++  }
++  return group_color;
+ }
+ 
+ SkColor TabGroupHeaderView::GetForegroundColor() const {
+@@ -649,6 +658,16 @@
+         frame_active ? ui::kColorSysOnSurfacePrimary
+                      : ui::kColorSysOnSurfacePrimaryInactive);
+   }
++  if (orientation_ == TabStripOrientation::kVertical) {
++    // Wren: the sidebar's own text colour, on the soft tint above.
++    const bool frame_active = GetWidget() && GetWidget()->ShouldPaintAsActive();
++    const SkColor text = GetColorProvider()->GetColor(
++        frame_active ? kColorTabForegroundInactiveFrameActive
++                     : kColorTabForegroundInactiveFrameInactive);
++    return color_utils::GetContrastRatio(text, GetBackgroundColor()) >= 4.5f
++               ? text
++               : color_utils::GetColorWithMaxContrast(GetBackgroundColor());
++  }
+   return color_utils::GetColorWithMaxContrast(GetBackgroundColor());
+ }
+ 
+--- a/chrome/browser/ui/color/wren_theme.cc
++++ b/chrome/browser/ui/color/wren_theme.cc
+@@ -90,7 +90,12 @@
+     //   3 unified:     both, with the active tab a step lighter.
+     // The window behind the tabs is otherwise a step darker than the panels,
+     // like Vivaldi's window background.
+-    const SkColor window = Shade(bg, 0.12f + 0.25f * k);
++    // Light palettes darken toward their own text colour, which keeps warm
++    // palettes warm; dark ones toward black.
++    const SkColor window =
++        color_utils::IsDark(bg)
++            ? Shade(bg, 0.12f + 0.25f * k)
++            : color_utils::AlphaBlend(spec_.foreground, bg, 0.07f + 0.10f * k);
+     const SkColor frame = accent_on_tabs ? accent : window;
+     const SkColor toolbar = accent_on_toolbar ? accent : bg;
+     SkColor active_tab = bg;

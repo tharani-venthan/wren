@@ -1,0 +1,416 @@
+--- a/chrome/browser/ui/helium/helium_layout_state_controller.h
++++ b/chrome/browser/ui/helium/helium_layout_state_controller.h
+@@ -41,6 +41,14 @@
+   bool IsDynamicLayout() const;
+   bool IsZenModeEnabled() const;
+ 
++  // Wren compact sidebar, as in Zen: in the Performance layout the sidebar
++  // hides, and pointing at the window's left edge slides it out over the
++  // page with the window buttons, toolbar and tabs. It runs on frameless
++  // mode, with the toolbar inside the sliding sidebar.
++  static constexpr char kWrenCompactSidebarPref[] = "wren.sidebar.compact";
++  bool IsWrenCompactSidebar() const;
++  void ToggleWrenCompactSidebar();
++
+   void SetBrowserLayout(HeliumLayoutType layout);
+   HeliumLayoutType GetBrowserLayout() const;
+ 
+--- a/chrome/browser/ui/helium/helium_layout_state_controller.cc
++++ b/chrome/browser/ui/helium/helium_layout_state_controller.cc
+@@ -22,7 +22,7 @@
+   pref_change_registrar_.Init(pref_service_);
+ 
+   pref_change_registrar_.AddMultiple(
+-      {prefs::kHeliumLayout, prefs::kHeliumZenMode},
++      {prefs::kHeliumLayout, prefs::kHeliumZenMode, kWrenCompactSidebarPref},
+       base::BindRepeating(&HeliumLayoutStateController::NotifyStateChanged,
+                           base::Unretained(this)));
+ 
+@@ -61,9 +61,20 @@
+ }
+ 
+ bool HeliumLayoutStateController::IsZenModeEnabled() const {
+-  return pref_service_->GetBoolean(prefs::kHeliumZenMode);
++  return pref_service_->GetBoolean(prefs::kHeliumZenMode) ||
++         IsWrenCompactSidebar();
+ }
+ 
++bool HeliumLayoutStateController::IsWrenCompactSidebar() const {
++  return IsVerticalLayout() &&
++         pref_service_->GetBoolean(kWrenCompactSidebarPref);
++}
++
++void HeliumLayoutStateController::ToggleWrenCompactSidebar() {
++  pref_service_->SetBoolean(kWrenCompactSidebarPref,
++                            !pref_service_->GetBoolean(kWrenCompactSidebarPref));
++}
++
+ void HeliumLayoutStateController::SetBrowserLayout(HeliumLayoutType layout) {
+   // Wren has two layouts, Comfortable (kClassic) and Performance (kVertical).
+   // Compact and Dynamic give Comfortable.
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -1732,7 +1732,18 @@
+   }
+ 
+   return 1.f;
++}
++
++namespace {
++
++// Wren compact sidebar (see HeliumLayoutStateController): frameless mode with
++// the toolbar in the sidebar, so the two show and hide together.
++bool IsWrenCompactSidebar(BrowserWindowInterface* browser) {
++  auto* controller = HeliumLayoutStateController::From(browser);
++  return controller && controller->IsWrenCompactSidebar();
+ }
++
++}  // namespace
+ 
+ bool BrowserView::IsZenModeEnabledForLayout() const {
+   return IsZenModeEnabled();
+@@ -1756,13 +1767,15 @@
+ }
+ 
+ bool BrowserView::IsZenModeSideChromePinned() const {
+-  return zen_mode_enabled_ && browser_->GetProfile()->GetPrefs()->GetBoolean(
+-                                  prefs::kHeliumZenModeSidebarPinned);
++  return zen_mode_enabled_ && !IsWrenCompactSidebar(browser_.get()) &&
++         browser_->GetProfile()->GetPrefs()->GetBoolean(
++             prefs::kHeliumZenModeSidebarPinned);
+ }
+ 
+ bool BrowserView::IsZenModeTopChromePinned() const {
+-  return zen_mode_enabled_ && browser_->GetProfile()->GetPrefs()->GetBoolean(
+-                                  prefs::kHeliumZenModeTopChromePinned);
++  return zen_mode_enabled_ && !IsWrenCompactSidebar(browser_.get()) &&
++         browser_->GetProfile()->GetPrefs()->GetBoolean(
++             prefs::kHeliumZenModeTopChromePinned);
+ }
+ 
+ void BrowserView::ToggleZenModeSideChrome() {
+@@ -1956,11 +1969,47 @@
+   animations->Reset(TabStripAnimations::kVerticalTabStrip);
+ }
+ 
++views::View::Views BrowserView::GetChildrenInZOrder() {
++  views::View::Views children = views::View::GetChildrenInZOrder();
++  if (!wren_compact_sidebar_ || !top_container_ ||
++      top_container_->parent() != this || !vertical_tab_strip_region_view_) {
++    return children;
++  }
++  // Just above the sidebar, so the toolbar shows over the page with it.
++  std::erase(children, top_container_.get());
++  auto it = std::ranges::find(children, vertical_tab_strip_region_view_.get());
++  children.insert(it == children.end() ? it : std::next(it),
++                  top_container_.get());
++  return children;
++}
++
++void BrowserView::UpdateWrenCompactSidebarLayer() {
++  const bool compact = zen_mode_enabled_ && IsWrenCompactSidebar(browser_.get());
++  if (compact == wren_compact_sidebar_) {
++    return;
++  }
++  wren_compact_sidebar_ = compact;
++  if (!top_container_ || top_container_->parent() != this) {
++    return;
++  }
++  // Making the layer again orders it by GetChildrenInZOrder().
++  if (top_container_->layer()) {
++    top_container_->DestroyLayer();
++  }
++  if (compact) {
++    top_container_->SetPaintToLayer();
++    top_container_->layer()->SetFillsBoundsOpaquely(false);
++  }
++  UpdateZenCollapseButtonVisibility();
++  InvalidateLayout();
++}
++
+ void BrowserView::UpdateZenModeState() {
+   const bool zen_mode_enabled = IsZenModeEnabled();
+   UpdateZenModeEventMonitor();
+ 
+   if (zen_mode_enabled_ == zen_mode_enabled) {
++    UpdateWrenCompactSidebarLayer();
+     if (zen_mode_enabled_) {
+       UpdateZenModeRevealFromCursor();
+     }
+@@ -1987,6 +2036,7 @@
+   }
+ 
+   UpdateZenModeTabStripCollapse();
++  UpdateWrenCompactSidebarLayer();
+   UpdateZenCollapseButtonVisibility();
+ 
+   if (!zen_mode_enabled_) {
+@@ -2069,7 +2119,10 @@
+   const std::optional<gfx::Point> previous_cursor = zen_last_cursor_;
+   zen_last_cursor_ = cursor;
+ 
+-  const bool in_top_trigger = IsPointInZenTopTrigger(cursor);
++  // Wren compact sidebar: the toolbar is in the sidebar, so the top edge
++  // reveals nothing.
++  const bool in_top_trigger = !IsWrenCompactSidebar(browser_.get()) &&
++                              IsPointInZenTopTrigger(cursor);
+   const bool in_top_chrome = IsPointInZenTopChromeBounds(cursor);
+   const bool reveal_top = in_top_trigger || in_top_chrome;
+ 
+@@ -2138,6 +2191,13 @@
+     }
+   }
+ 
++  // Wren compact sidebar: the toolbar rides in the sidebar, so whatever keeps
++  // one showing keeps both.
++  if (IsWrenCompactSidebar(browser_.get()) && ShouldDrawVerticalTabStrip()) {
++    reveal_side = reveal_side || reveal_top;
++    reveal_top = reveal_side;
++  }
++
+   if (reveal_top) {
+     if (!zen_top_chrome_animation_.IsShowing()) {
+       zen_top_chrome_animation_.Show();
+@@ -2200,10 +2260,15 @@
+   }
+   auto* controller = tabs::VerticalTabStripStateController::From(browser_);
+   const bool right_aligned = controller && controller->IsTabStripRightAligned();
+-  if (right_aligned) {
+-    return point.x() >= width() - kZenModeRevealTriggerThickness;
++  // Wren compact sidebar: a wider strip, so the sidebar is easy to call up.
++  constexpr int kWrenCompactSidebarTriggerThickness = 16;
++  const int thickness = IsWrenCompactSidebar(browser_.get())
++                            ? kWrenCompactSidebarTriggerThickness
++                            : kZenModeRevealTriggerThickness;
++  if (right_aligned) {
++    return point.x() >= width() - thickness;
+   }
+-  return point.x() < kZenModeRevealTriggerThickness;
++  return point.x() < thickness;
+ }
+ 
+ namespace {
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1954,6 +1954,20 @@
+       tabs::VerticalTabStripStateController::From(browser_view_->browser());
+   if (!controller) {
+     return;
++  }
++
++  // Wren Performance layout: as in Zen, the sidebar button hides the sidebar
++  // (it slides out when you point at the window's left edge) rather than
++  // narrowing it to icons.
++  if (IsVerticalLayout()) {
++    if (auto* layout_controller =
++            HeliumLayoutStateController::From(browser_view_->browser())) {
++      if (controller->IsCollapsed()) {
++        controller->RequestCollapse(false);
++      }
++      layout_controller->ToggleWrenCompactSidebar();
++      return;
++    }
+   }
+ 
+   controller->RequestCollapse(!controller->IsCollapsed());
+@@ -2476,8 +2490,13 @@
+ 
+   auto* controller =
+       tabs::VerticalTabStripStateController::From(browser_view_->browser());
++  auto* layout_controller =
++      HeliumLayoutStateController::From(browser_view_->browser());
++  const bool wren_compact =
++      layout_controller && layout_controller->IsWrenCompactSidebar();
+   const bool zen_hide = browser_view_->IsZenModeEnabledForLayout() &&
+-                        !browser_view_->IsZenModeSideChromePinned();
++                        !browser_view_->IsZenModeSideChromePinned() &&
++                        !wren_compact;
+   const bool should_show = controller && IsVerticalLayout() &&
+                            show_vertical_tabs_collapse_button_.GetValue() &&
+                            !zen_hide;
+@@ -2495,8 +2514,9 @@
+   const gfx::VectorIcon& icon = controller->IsTabStripRightAligned()
+                                     ? views::kSidebarRightIcon
+                                     : views::kSidebarLeftIcon;
+-  const int text_id = controller->IsCollapsed() ? IDS_EXPAND_VERTICAL_TABS
+-                                                : IDS_COLLAPSE_VERTICAL_TABS;
++  const int text_id = controller->IsCollapsed() || wren_compact
++                          ? IDS_EXPAND_VERTICAL_TABS
++                          : IDS_COLLAPSE_VERTICAL_TABS;
+   const std::u16string text = l10n_util::GetStringUTF16(text_id);
+ 
+   vertical_tabs_collapse_button_->SetVectorIcon(icon);
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -233,6 +233,7 @@
+   (*s_allowlist)[::prefs::kHeliumShowProgressBar] =
+       settings_api::PrefType::kBoolean;
+   (*s_allowlist)["wren.tabs.stacks"] = settings_api::PrefType::kBoolean;
++  (*s_allowlist)["wren.sidebar.compact"] = settings_api::PrefType::kBoolean;
+   for (const char* pref :
+        {"wren.theme.enabled", "wren.theme.accent_from_page",
+         "wren.theme.incognito.enabled", "wren.settings.own_window"}) {
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
+@@ -108,6 +108,9 @@
+   // the window. Applies to the vertical layout with the sidebar on the left,
+   // outside fullscreen and Frameless mode.
+   bool IsWrenPerformanceLayout() const;
++  // Wren compact sidebar: the sidebar, toolbar included, is hidden and slides
++  // out over the page from the left edge, as in Zen.
++  bool IsWrenCompactSidebar() const;
+   // The toolbar's first row in Performance: the height of the window-button
+   // area, as the toolbar would be in a single row.
+   int GetWrenPerformanceFirstRowHeight() const;
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -832,18 +832,32 @@
+       !views::AsViewClass<ToolbarView>(views().toolbar.get())) {
+     return false;
+   }
++  const bool compact = IsWrenCompactSidebar();
+   // A collapsed sidebar is too narrow for the window buttons and the toolbar
+-  // both. As in Zen, the toolbar then runs across the top of the window, with
+-  // the window buttons at its start, and the sidebar holds only the tabs.
+-  if (delegate().IsVerticalTabStripCollapsed()) {
++  // both: the toolbar then runs across the top of the window, with the window
++  // buttons at its start, and the sidebar holds only the tabs.
++  if (delegate().IsVerticalTabStripCollapsed() && !compact) {
+     return false;
+   }
+   if (layout_data_->window_state != WindowState::kNormal &&
+       layout_data_->window_state != WindowState::kMaximized) {
+     return false;
+   }
+-  return !GetZenModeLayoutState(delegate(), /*vertical_tab_strip_active=*/true)
+-              .enabled;
++  const ZenModeLayoutState zen =
++      GetZenModeLayoutState(delegate(), /*vertical_tab_strip_active=*/true);
++  // In the compact sidebar the toolbar stays the top of the sliding sidebar.
++  return !zen.enabled || (compact && zen.floating_vertical_tab_strip);
++}
++
++bool BrowserViewTabbedLayoutImpl::IsWrenCompactSidebar() const {
++  const auto* browser_view =
++      views::AsViewClass<BrowserView>(views().browser_view.get());
++  auto* const controller =
++      browser_view ? HeliumLayoutStateController::Get(
++                         browser_view->browser()->GetUnownedUserDataHost())
++                   : nullptr;
++  return controller && controller->IsWrenCompactSidebar() &&
++         delegate().IsZenModeEnabledForLayout();
+ }
+ 
+ int BrowserViewTabbedLayoutImpl::GetWrenPerformanceFirstRowHeight() const {
+@@ -1107,18 +1121,24 @@
+                     zen.vertical_tab_strip_padding;
+ 
+       int top_offset = vertical_tab_strip_animation.top_offset;
+-      if (zen.enabled) {
++      const bool wren_compact =
++          zen.floating_vertical_tab_strip && IsWrenCompactSidebar();
++      if (wren_compact) {
++        // The tabs start under the toolbar, which slides out with them.
++        top_offset = ToolbarView::GetWrenPerformanceHeight(
++            GetWrenPerformanceFirstRowHeight());
++      } else if (zen.enabled) {
+         top_offset = ScaleExtent(top_offset, zen.top_chrome_ratio);
+       }
+ 
++      const int top_padding = wren_compact ? zen.vertical_tab_strip_padding
++                                           : zen.vertical_tab_strip_top_padding;
+       const int vertical_tab_strip_height =
+           std::max(0, params.visual_client_area.height() - top_offset -
+-                          zen.vertical_tab_strip_top_padding -
+-                          zen.vertical_tab_strip_padding);
++                          top_padding - zen.vertical_tab_strip_padding);
+       vertical_tab_strip_bounds = {
+           vertical_tab_strip_x,
+-          params.visual_client_area.y() + top_offset +
+-              zen.vertical_tab_strip_top_padding,
++          params.visual_client_area.y() + top_offset + top_padding,
+           vertical_tab_strip_width, vertical_tab_strip_height};
+       if (zen.floating_vertical_tab_strip) {
+         vertical_tab_strip_bounds = SlideBoundsFromSide(
+@@ -1206,9 +1226,12 @@
+       const int exclusion = base::ClampCeil(
+           layout_data_->revised_params.leading_exclusion.ContentWithPadding()
+               .width());
++      // The compact sidebar slides; lay the toolbar out for where it rests.
+       const int sidebar_offset =
+-          vertical_tab_strip_bounds.x() -
+-          layout_data_->revised_params.visual_client_area.x();
++          zen.floating_vertical_tab_strip
++              ? zen.vertical_tab_strip_padding
++              : vertical_tab_strip_bounds.x() -
++                    layout_data_->revised_params.visual_client_area.x();
+       toolbar_view->SetWrenPerformanceLayout(
+           wren_first_row, std::max(8, exclusion - sidebar_offset));
+     } else {
+@@ -1284,9 +1307,12 @@
+       // container shows (bookmarks live in the sidebar's tab list).
+       const int toolbar_height =
+           ToolbarView::GetWrenPerformanceHeight(wren_first_row);
++      // In the compact sidebar the toolbar sits on top of the floating tabs.
++      const int toolbar_top = zen.floating_vertical_tab_strip
++                                  ? vertical_tab_strip_bounds.y() - toolbar_height
++                                  : browser_params.visual_client_area.y();
+       top_container_layout.bounds = gfx::Rect(
+-          vertical_tab_strip_bounds.x(),
+-          browser_params.visual_client_area.y(),
++          vertical_tab_strip_bounds.x(), toolbar_top,
+           vertical_tab_strip_bounds.width(), toolbar_height);
+       for (auto& [child, child_layout] : top_container_layout.children) {
+         if (child == views().toolbar) {
+@@ -1302,7 +1328,9 @@
+         }
+       }
+       // The page runs the full height beside the sidebar, with a small gap.
+-      params.SetTop(browser_params.visual_client_area.y() + kWrenPageTopGap);
++      // Under the compact sidebar it fills the window.
++      params.SetTop(browser_params.visual_client_area.y() +
++                    (zen.floating_vertical_tab_strip ? 0 : kWrenPageTopGap));
+     } else {
+       params.SetTop(top_container_layout.bounds.bottom());
+     }
+@@ -1316,7 +1344,7 @@
+     // top container may be taller (e.g. bookmarks bar, zen border strip).
+     // Ensure the floating VTS starts below the full top container.
+     if (zen.floating_vertical_tab_strip && zen.TopChromeVisible() &&
+-        top_container_layout.bounds.height() > 0) {
++        top_container_layout.bounds.height() > 0 && !wren_performance) {
+       auto it = layout.children.find(views().vertical_tab_strip_region_view);
+       if (it != layout.children.end()) {
+         const int tc_bottom = top_container_layout.bounds.bottom();
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -129,6 +129,7 @@
+   // Off: tab groups show Phi-style, one level. On: Vivaldi-style stacks.
+   registry->RegisterBooleanPref("wren.tabs.stacks", true);
+   registry->RegisterBooleanPref("wren.tabs.stacks_bar_locked", false);
++  registry->RegisterBooleanPref("wren.sidebar.compact", false);
+   // Wren: theme editor settings (see wren_theme.h).
+   wren_theme::RegisterProfilePrefs(registry);
+   // Wren: open settings in a window of their own.
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -955,6 +955,11 @@
+       tabs::VerticalTabStripStateController* controller);
+ 
+   void OnToolbarTabStripStateChanged(HeliumLayoutStateController* controller);
++
++  // Wren compact sidebar: the top container (with the toolbar) slides out
++  // with the sidebar over the page, so it paints to a layer above the page.
++  views::View::Views GetChildrenInZOrder() override;
++  void UpdateWrenCompactSidebarLayer();
+ 
+   // Zen mode helpers.
+   void OnZenModeSideChromePinnedPrefChanged();
+@@ -1502,6 +1507,7 @@
+   std::unique_ptr<views::EventMonitor> zen_mode_event_monitor_;
+   // Whether zen mode uncollapsed the vertical tab strip for floating.
+   bool zen_uncollapsed_tab_strip_ = false;
++  bool wren_compact_sidebar_ = false;
+   gfx::SlideAnimation zen_top_chrome_animation_;
+   gfx::SlideAnimation zen_side_chrome_animation_;
+   base::OneShotTimer zen_cursor_exit_timer_;

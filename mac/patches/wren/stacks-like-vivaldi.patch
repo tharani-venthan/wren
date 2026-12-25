@@ -1,0 +1,1945 @@
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -830,6 +830,12 @@
+       delegate().IsVerticalTabStripRightAligned() ||
+       !delegate().IsToolbarVisible() ||
+       !views::AsViewClass<ToolbarView>(views().toolbar.get())) {
++    return false;
++  }
++  // A collapsed sidebar is too narrow for the window buttons and the toolbar
++  // both. As in Zen, the toolbar then runs across the top of the window, with
++  // the window buttons at its start, and the sidebar holds only the tabs.
++  if (delegate().IsVerticalTabStripCollapsed()) {
+     return false;
+   }
+   if (layout_data_->window_state != WindowState::kNormal &&
+--- a/chrome/browser/ui/views/frame/wren_tab_stack_bar.h
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.h
+@@ -11,6 +11,8 @@
+ #include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+ #include "components/prefs/pref_change_registrar.h"
+ #include "components/tabs/public/tab_interface.h"
+@@ -19,7 +21,17 @@
+ #include "ui/views/view.h"
+ 
+ class BrowserWindowInterface;
++class GURL;
+ 
++namespace gfx {
++class PointF;
++}
++class TabStripModel;
++
++namespace content {
++class WebContents;
++}
++
+ namespace ui {
+ class Event;
+ }
+@@ -30,11 +42,19 @@
+ // as a single chip (its tabs are laid out at zero width; see
+ // TabStrip::IsGroupStacked), and when the active tab is in a group this bar
+ // appears under the tab row with that group's tabs. Clicking a tab here
+-// switches to it; middle-click closes it. The + at the end opens a new tab in
+-// the stack.
++// switches to it; middle-click or its close button closes it, and a right
++// click has a menu with "Remove from stack". The + at the end opens a new tab
++// in the stack, and the lock keeps the row showing, as in Vivaldi.
+ //
+-// Stacks are on when the "wren.tabs.stacks" setting is on and the window uses
+-// the Classic layout, the one with a horizontal tab row above the toolbar.
++// Stacks are on when the "wren.tabs.stacks" setting is on. In the Classic
++// layout (a horizontal tab row above the toolbar) they work as above. In the
++// vertical layout a stack is a group in the sidebar that opens while one of
++// its tabs is the current tab and closes when you leave it; this bar keeps
++// that in step (SyncVerticalStacks) and stays hidden.
++//
++// In both layouts, holding a dragged tab over the middle of another tab or
++// stack for kStackDropDelay stacks it there (see DraggingTabsSession and
++// DraggedTabsContainer), and the stack's name and colour editor opens.
+ class WrenTabStackBar : public views::View, public TabStripModelObserver {
+   METADATA_HEADER(WrenTabStackBar, views::View)
+ 
+@@ -47,9 +67,52 @@
+   // The setting that turns stacks on, registered in browser_ui_prefs.cc.
+   static constexpr char kStacksPref[] = "wren.tabs.stacks";
+ 
++  // Keeps the second row showing when no stacked tab is open.
++  static constexpr char kLockedPref[] = "wren.tabs.stacks_bar_locked";
++
++  // How long a dragged tab rests over another before dropping stacks them;
++  // Vivaldi's default.
++  static constexpr base::TimeDelta kStackDropDelay = base::Milliseconds(450);
++
++  // Stacks in the Classic layout: one tab per stack, and this bar.
+   static bool StacksEnabled(BrowserWindowInterface* browser);
++  // Stacks in the vertical layout: groups that open while in use.
++  static bool VerticalStacksEnabled(BrowserWindowInterface* browser);
+   static WrenTabStackBar* FindIn(views::View* top_container);
+ 
++  // The window whose tab strip `model` is, or null.
++  static BrowserWindowInterface* BrowserFor(const TabStripModel* model);
++  // The index of the tab used most recently in `group`.
++  static int LastUsedTabIn(TabStripModel* model,
++                           const tab_groups::TabGroupId& group);
++  // Stacks the `dragged` tabs with `target`, joining its stack if it has one;
++  // a new stack opens its name and colour editor. Shows the first dragged tab.
++  static void StackTabs(
++      base::WeakPtr<content::WebContents> target,
++      const std::vector<base::WeakPtr<content::WebContents>>& dragged);
++  // The vertical tab strip notes the tab a dragged tab rests on here, and the
++  // drag's end takes it, if it rested there for kStackDropDelay. Null clears.
++  static void SetPendingStackTarget(const TabStripModel* model,
++                                    base::WeakPtr<content::WebContents> target);
++  static base::WeakPtr<content::WebContents> TakePendingStackTarget(
++      const TabStripModel* model);
++  // A link or image dragged from a page to the page's left, right or bottom
++  // edge lights up a drop zone there; dropping opens it stacked with the
++  // page's tab. `location_in_view` is from the page's top-left. Returns true
++  // while the pointer is in the zone.
++  static bool HandleEdgeDragOver(content::WebContents* contents,
++                                 const gfx::PointF& location_in_view,
++                                 bool has_url);
++  static void EndEdgeDrag();
++  // Returns true if the drop was in the zone and the link was opened.
++  static bool HandleEdgeDrop(content::WebContents* contents,
++                             const gfx::PointF& location_in_view,
++                             const GURL& url);
++  // Opens `url` in a new tab stacked with the current tab (a link or image
++  // dropped on the edge of the window).
++  static void OpenInStackWithActiveTab(BrowserWindowInterface* browser,
++                                       const GURL& url);
++
+   bool ShouldShow() const { return shown_group_.has_value(); }
+ 
+   // TabStripModelObserver:
+@@ -69,6 +132,16 @@
+ 
+  private:
+   void Rebuild();
++  // Vertical layout: opens the stack holding the current tab and closes the
++  // others.
++  void SyncVerticalStacks();
++  // Closes the stacks without the current tab, shortly after the change and
++  // never during a tab drag, so rows don't move under the pointer.
++  void CloseUnusedVerticalStacks();
++  // Updates one tab's title and icon in place, so a page that is loading
++  // doesn't rebuild the row under the pointer.
++  void UpdateTabButton(tabs::TabInterface* tab);
++  void OnLockPressed();
+   // Gives every tab in the row the same width, like the tab row above:
+   // a full tab's width when there is room, sharing the row when there isn't.
+   void UpdateButtonWidths();
+@@ -80,9 +153,26 @@
+   // rebuilds this bar and deletes the button that was clicked.
+   void ActivateOrClose(tabs::TabHandle tab, bool close);
+ 
++ public:
++  // Commands from a tab's right-click menu.
++  enum class TabCommand { kActivate, kReload, kDuplicate, kRemoveFromStack,
++                          kClose, kCloseOthers };
++  void RunTabCommand(tabs::TabHandle tab, TabCommand command);
++  base::WeakPtr<WrenTabStackBar> GetWeakPtr() {
++    return weak_factory_.GetWeakPtr();
++  }
++
++ private:
++
+   raw_ptr<BrowserWindowInterface> browser_;
+   std::optional<tab_groups::TabGroupId> shown_group_;
++  // The stack shown last, kept on show while the row is locked.
++  std::optional<tab_groups::TabGroupId> last_group_;
++  bool syncing_vertical_ = false;
++  base::OneShotTimer close_stacks_timer_;
+   std::vector<raw_ptr<views::View>> tab_buttons_;
++  // Each tab button with its tab, for updates in place.
++  std::vector<std::pair<tabs::TabHandle, raw_ptr<views::View>>> buttons_by_tab_;
+   PrefChangeRegistrar pref_change_registrar_;
+   base::CallbackListSubscription layout_subscription_;
+   base::WeakPtrFactory<WrenTabStackBar> weak_factory_{this};
+--- a/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
+@@ -8,12 +8,16 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/auto_reset.h"
+ #include "base/functional/bind.h"
++#include "base/no_destructor.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_tabstrip.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/helium/helium_layout_state_controller.h"
+ #include "chrome/browser/ui/tab_ui_helper.h"
+@@ -21,21 +25,40 @@
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
++#include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
+ #include "components/prefs/pref_service.h"
+-#include "url/gurl.h"
++#include "components/tab_groups/tab_group_visual_data.h"
+ #include "components/tabs/public/tab_group.h"
++#include "components/vector_icons/vector_icons.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/reload_type.h"
++#include "content/public/browser/web_contents.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/models/image_model.h"
+-#include "ui/events/event.h"
+-#include "ui/events/event_constants.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
++#include "ui/events/event.h"
++#include "ui/events/event_constants.h"
+ #include "ui/views/background.h"
+ #include "ui/views/border.h"
+-#include "ui/views/layout/wren_corner_cap.h"
++#include "ui/views/context_menu_controller.h"
++#include "ui/views/controls/button/image_button.h"
++#include "ui/views/controls/button/image_button_factory.h"
+ #include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/views/layout/box_layout.h"
++#include "ui/views/layout/wren_corner_cap.h"
+ #include "ui/views/view_utils.h"
++#include "url/gurl.h"
++#include "cc/paint/paint_flags.h"
++#include "components/tabs/public/tab_interface.h"
++#include "ui/base/ui_base_types.h"
++#include "ui/gfx/geometry/point_f.h"
++#include "ui/gfx/canvas.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/controls/label.h"
+ 
+ namespace {
+ 
+@@ -43,18 +66,201 @@
+ // between them, and the row inset from the window edge like the tabs.
+ constexpr int kBarHeight = 36;
+ constexpr int kButtonHeight = 30;
+-constexpr int kButtonMaxWidth = 240;
+ constexpr int kButtonMinWidth = 96;
+ constexpr int kButtonRadius = 8;
+ constexpr int kAddButtonSize = 28;
++constexpr int kCloseSize = 20;
++// Room kept at the end of each tab for its close button.
++constexpr int kCloseRoom = kCloseSize + 8;
++
++using TabCommand = WrenTabStackBar::TabCommand;
++
++// A tab in the second row: icon and title, a close button on hover (always on
++// the current tab), and a right-click menu, as on a tab in the row above.
++class StackTabButton : public views::LabelButton,
++                       public views::ContextMenuController,
++                       public ui::SimpleMenuModel::Delegate {
++  METADATA_HEADER(StackTabButton, views::LabelButton)
++
++ public:
++  StackTabButton(WrenTabStackBar* bar,
++                 tabs::TabHandle tab,
++                 bool is_active,
++                 views::Button::PressedCallback callback)
++      : views::LabelButton(std::move(callback)),
++        bar_(bar->GetWeakPtr()),
++        tab_(tab),
++        is_active_(is_active) {
++    close_ = AddChildView(views::CreateVectorImageButtonWithNativeTheme(
++        base::BindRepeating(&StackTabButton::OnClosePressed,
++                            base::Unretained(this)),
++        vector_icons::kCloseSmallIcon, 14));
++    close_->SetTooltipText(u"Close tab");
++    close_->SetAccessibleName(u"Close tab");
++    close_->SetVisible(is_active_);
++    set_context_menu_controller(this);
++  }
++
++  // views::LabelButton:
++  void Layout(PassKey) override {
++    LayoutSuperclass<views::LabelButton>(this);
++    close_->SetBounds(width() - kCloseSize - 6, (height() - kCloseSize) / 2,
++                      kCloseSize, kCloseSize);
++  }
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseEntered(event);
++    close_->SetVisible(true);
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseExited(event);
++    close_->SetVisible(is_active_ || IsMouseHovered());
++  }
++
++  // views::ContextMenuController:
++  void ShowContextMenuForViewImpl(
++      views::View* source,
++      const gfx::Point& point,
++      ui::mojom::MenuSourceType source_type) override {
++    menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++    menu_model_->AddItem(Cmd(TabCommand::kReload), u"Reload");
++    menu_model_->AddItem(Cmd(TabCommand::kDuplicate), u"Duplicate");
++    menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++    menu_model_->AddItem(Cmd(TabCommand::kRemoveFromStack),
++                         u"Remove from stack");
++    menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++    menu_model_->AddItem(Cmd(TabCommand::kClose), u"Close tab");
++    menu_model_->AddItem(Cmd(TabCommand::kCloseOthers),
++                         u"Close other tabs in stack");
++    menu_runner_ = std::make_unique<views::MenuRunner>(
++        menu_model_.get(), views::MenuRunner::CONTEXT_MENU);
++    menu_runner_->RunMenuAt(GetWidget(), nullptr,
++                            gfx::Rect(point, gfx::Size()),
++                            views::MenuAnchorPosition::kTopLeft, source_type);
++  }
++
++  // ui::SimpleMenuModel::Delegate:
++  void ExecuteCommand(int command_id, int event_flags) override {
++    // The bar may rebuild, deleting this button; run once this returns.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&WrenTabStackBar::RunTabCommand, bar_, tab_,
++                       static_cast<TabCommand>(command_id)));
++  }
++
++ private:
++  static int Cmd(TabCommand command) { return static_cast<int>(command); }
++
++  void OnClosePressed() { ExecuteCommand(Cmd(TabCommand::kClose), 0); }
++
++  base::WeakPtr<WrenTabStackBar> bar_;
++  tabs::TabHandle tab_;
++  bool is_active_;
++  raw_ptr<views::ImageButton> close_ = nullptr;
++  std::unique_ptr<ui::SimpleMenuModel> menu_model_;
++  std::unique_ptr<views::MenuRunner> menu_runner_;
++};
++
++BEGIN_METADATA(StackTabButton)
++END_METADATA
++
++// How far in from a page's edge a dragged link can be dropped to stack it.
++constexpr int kEdgeZone = 56;
++
++// The drop zone shown at a page's edge while a link is dragged there.
++class EdgeDropZoneView : public views::View {
++  METADATA_HEADER(EdgeDropZoneView, views::View)
++
++ public:
++  EdgeDropZoneView() {
++    SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kVertical, gfx::Insets(8), 0,
++        /*collapse_margins_spacing=*/false))
++        ->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
++    auto* label = AddChildView(
++        std::make_unique<views::Label>(u"Drop to stack with this tab"));
++    label->SetMultiLine(true);
++    label->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    label->SetEnabledColor(SK_ColorWHITE);
++    label->SetFontList(label->font_list().DeriveWithWeight(
++        gfx::Font::Weight::SEMIBOLD));
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    // Wren orange.
++    flags.setColor(SkColorSetARGB(0xD9, 0xE8, 0x76, 0x2E));
++    gfx::RectF bounds(GetLocalBounds());
++    bounds.Inset(2);
++    canvas->DrawRoundRect(bounds, 12, flags);
++  }
++};
++
++BEGIN_METADATA(EdgeDropZoneView)
++END_METADATA
++
++views::Widget* g_edge_zone = nullptr;
++
++// The zone's rectangle in screen coordinates for a pointer at
++// `location_in_view`, or empty if the pointer is not near an edge.
++gfx::Rect EdgeZoneFor(content::WebContents* contents,
++                      const gfx::PointF& location_in_view) {
++  const gfx::Rect page = contents->GetContainerBounds();
++  if (page.width() < 4 * kEdgeZone || page.height() < 4 * kEdgeZone) {
++    return gfx::Rect();
++  }
++  const float x = location_in_view.x();
++  const float y = location_in_view.y();
++  if (x < kEdgeZone) {
++    return gfx::Rect(page.x(), page.y(), kEdgeZone * 2, page.height());
++  }
++  if (x >= page.width() - kEdgeZone) {
++    return gfx::Rect(page.right() - kEdgeZone * 2, page.y(), kEdgeZone * 2,
++                     page.height());
++  }
++  if (y >= page.height() - kEdgeZone) {
++    return gfx::Rect(page.x(), page.bottom() - kEdgeZone * 2, page.width(),
++                     kEdgeZone * 2);
++  }
++  return gfx::Rect();
++}
+ 
++BrowserWindowInterface* StackingBrowserFor(content::WebContents* contents) {
++  tabs::TabInterface* tab =
++      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
++  BrowserWindowInterface* browser =
++      tab ? tab->GetBrowserWindowInterface() : nullptr;
++  if (!browser || (!WrenTabStackBar::StacksEnabled(browser) &&
++                   !WrenTabStackBar::VerticalStacksEnabled(browser))) {
++    return nullptr;
++  }
++  return browser;
++}
++
++struct PendingStackTarget {
++  raw_ptr<const TabStripModel> model = nullptr;
++  base::WeakPtr<content::WebContents> target;
++  base::TimeTicks since;
++};
++
++PendingStackTarget& GetPendingStackTarget() {
++  static base::NoDestructor<PendingStackTarget> pending;
++  return *pending;
++}
++
++std::optional<tab_groups::TabGroupId> GroupOfActiveTab(TabStripModel* model) {
++  const int active = model->active_index();
++  return active == TabStripModel::kNoTab ? std::nullopt
++                                         : model->GetTabGroupForTab(active);
++}
++
+ }  // namespace
+ 
+ WrenTabStackBar::WrenTabStackBar(BrowserWindowInterface* browser)
+     : browser_(browser) {
+   auto layout = std::make_unique<views::BoxLayout>(
+-      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(3, 10, 3, 10),
+-      2);
++      views::BoxLayout::Orientation::kHorizontal,
++      gfx::Insets::TLBR(3, 10, 3, 10), 2);
+   layout->set_cross_axis_alignment(
+       views::BoxLayout::CrossAxisAlignment::kCenter);
+   SetLayoutManager(std::move(layout));
+@@ -64,16 +270,25 @@
+   browser_->GetTabStripModel()->AddObserver(this);
+ 
+   pref_change_registrar_.Init(browser_->GetProfile()->GetPrefs());
+-  pref_change_registrar_.Add(
+-      kStacksPref, base::BindRepeating(&WrenTabStackBar::Rebuild,
+-                                       base::Unretained(this)));
++  auto refresh = base::BindRepeating(
++      [](WrenTabStackBar* bar) {
++        bar->Rebuild();
++        bar->SyncVerticalStacks();
++      },
++      base::Unretained(this));
++  pref_change_registrar_.Add(kStacksPref, refresh);
++  pref_change_registrar_.Add(kLockedPref, refresh);
+   if (auto* layout_state = HeliumLayoutStateController::From(browser_)) {
+     layout_subscription_ = layout_state->RegisterOnStateChanged(
+-        base::BindRepeating([](WrenTabStackBar* bar,
+-                               HeliumLayoutStateController*) { bar->Rebuild(); },
+-                            base::Unretained(this)));
++        base::BindRepeating(
++            [](WrenTabStackBar* bar, HeliumLayoutStateController*) {
++              bar->Rebuild();
++              bar->SyncVerticalStacks();
++            },
++            base::Unretained(this)));
+   }
+   Rebuild();
++  SyncVerticalStacks();
+ }
+ 
+ WrenTabStackBar::~WrenTabStackBar() {
+@@ -90,6 +305,15 @@
+ }
+ 
+ // static
++bool WrenTabStackBar::VerticalStacksEnabled(BrowserWindowInterface* browser) {
++  if (!browser || !browser->GetProfile()->GetPrefs()->GetBoolean(kStacksPref)) {
++    return false;
++  }
++  auto* layout_state = HeliumLayoutStateController::From(browser);
++  return layout_state && layout_state->IsVerticalLayout();
++}
++
++// static
+ WrenTabStackBar* WrenTabStackBar::FindIn(views::View* top_container) {
+   if (!top_container) {
+     return nullptr;
+@@ -100,28 +324,223 @@
+     }
+   }
+   return nullptr;
++}
++
++// static
++BrowserWindowInterface* WrenTabStackBar::BrowserFor(
++    const TabStripModel* model) {
++  for (BrowserWindowInterface* browser : GetAllBrowserWindowInterfaces()) {
++    if (browser->GetTabStripModel() == model) {
++      return browser;
++    }
++  }
++  return nullptr;
++}
++
++// static
++int WrenTabStackBar::LastUsedTabIn(TabStripModel* model,
++                                   const tab_groups::TabGroupId& group) {
++  const TabGroup* tab_group = model->group_model()->GetTabGroup(group);
++  if (!tab_group) {
++    return TabStripModel::kNoTab;
++  }
++  const gfx::Range range = tab_group->ListTabs();
++  int target = range.is_empty() ? TabStripModel::kNoTab
++                                : static_cast<int>(range.start());
++  base::TimeTicks latest;
++  for (uint32_t i = range.start(); i < range.end(); ++i) {
++    const base::TimeTicks used =
++        model->GetWebContentsAt(static_cast<int>(i))->GetLastActiveTimeTicks();
++    if (used > latest) {
++      latest = used;
++      target = static_cast<int>(i);
++    }
++  }
++  return target;
++}
++
++// static
++void WrenTabStackBar::StackTabs(
++    base::WeakPtr<content::WebContents> target,
++    const std::vector<base::WeakPtr<content::WebContents>>& dragged) {
++  if (!target) {
++    return;
++  }
++  tabs::TabInterface* target_tab =
++      tabs::TabInterface::MaybeGetFromContents(target.get());
++  BrowserWindowInterface* browser =
++      target_tab ? target_tab->GetBrowserWindowInterface() : nullptr;
++  if (!browser) {
++    return;
++  }
++  TabStripModel* model = browser->GetTabStripModel();
++  const int target_index = model->GetIndexOfWebContents(target.get());
++  if (target_index == TabStripModel::kNoTab ||
++      model->IsTabPinned(target_index)) {
++    return;
++  }
++  std::vector<int> dragged_indices;
++  for (const auto& contents : dragged) {
++    if (!contents) {
++      continue;
++    }
++    const int index = model->GetIndexOfWebContents(contents.get());
++    if (index != TabStripModel::kNoTab && index != target_index &&
++        !model->IsTabPinned(index)) {
++      dragged_indices.push_back(index);
++    }
++  }
++  if (dragged_indices.empty()) {
++    return;
++  }
++  std::sort(dragged_indices.begin(), dragged_indices.end());
++  content::WebContents* first_dragged =
++      model->GetWebContentsAt(dragged_indices.front());
++  std::optional<tab_groups::TabGroupId> new_group;
++  if (std::optional<tab_groups::TabGroupId> group =
++          model->GetTabGroupForTab(target_index)) {
++    model->AddToExistingGroup(dragged_indices, *group);
++  } else {
++    std::vector<int> indices = dragged_indices;
++    indices.push_back(target_index);
++    std::sort(indices.begin(), indices.end());
++    new_group = model->AddToNewGroup(indices);
++  }
++  const int active = model->GetIndexOfWebContents(first_dragged);
++  if (active != TabStripModel::kNoTab) {
++    model->ActivateTabAt(active);
++  }
++  // As in Vivaldi, a new stack asks for its name and colour.
++  if (new_group && model->group_model()->ContainsTabGroup(*new_group)) {
++    model->OpenTabGroupEditor(*new_group);
++  }
+ }
+ 
++// static
++void WrenTabStackBar::SetPendingStackTarget(
++    const TabStripModel* model,
++    base::WeakPtr<content::WebContents> target) {
++  PendingStackTarget& pending = GetPendingStackTarget();
++  if (!target) {
++    if (pending.model == model) {
++      pending = PendingStackTarget();
++    }
++    return;
++  }
++  pending.model = model;
++  pending.target = std::move(target);
++  pending.since = base::TimeTicks::Now();
++}
++
++// static
++base::WeakPtr<content::WebContents> WrenTabStackBar::TakePendingStackTarget(
++    const TabStripModel* model) {
++  PendingStackTarget& pending = GetPendingStackTarget();
++  base::WeakPtr<content::WebContents> target;
++  if (pending.model == model &&
++      base::TimeTicks::Now() - pending.since >= kStackDropDelay) {
++    target = pending.target;
++  }
++  pending = PendingStackTarget();
++  return target;
++}
++
++// static
++bool WrenTabStackBar::HandleEdgeDragOver(content::WebContents* contents,
++                                         const gfx::PointF& location_in_view,
++                                         bool has_url) {
++  const gfx::Rect zone = has_url && StackingBrowserFor(contents)
++                             ? EdgeZoneFor(contents, location_in_view)
++                             : gfx::Rect();
++  if (zone.IsEmpty()) {
++    EndEdgeDrag();
++    return false;
++  }
++  if (!g_edge_zone) {
++    views::Widget::InitParams params(
++        views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET,
++        views::Widget::InitParams::TYPE_POPUP);
++    params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++    params.accept_events = false;
++    params.activatable = views::Widget::InitParams::Activatable::kNo;
++    params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
++    params.z_order = ui::ZOrderLevel::kFloatingUIElement;
++    params.bounds = zone;
++    g_edge_zone = new views::Widget(std::move(params));
++    g_edge_zone->SetContentsView(std::make_unique<EdgeDropZoneView>());
++    g_edge_zone->ShowInactive();
++  } else if (g_edge_zone->GetWindowBoundsInScreen() != zone) {
++    g_edge_zone->SetBounds(zone);
++  }
++  return true;
++}
++
++// static
++void WrenTabStackBar::EndEdgeDrag() {
++  if (views::Widget* zone = std::exchange(g_edge_zone, nullptr)) {
++    zone->CloseNow();
++  }
++}
++
++// static
++bool WrenTabStackBar::HandleEdgeDrop(content::WebContents* contents,
++                                     const gfx::PointF& location_in_view,
++                                     const GURL& url) {
++  EndEdgeDrag();
++  BrowserWindowInterface* browser = StackingBrowserFor(contents);
++  if (!browser || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS() ||
++      EdgeZoneFor(contents, location_in_view).IsEmpty()) {
++    return false;
++  }
++  // Stack it with the page it was dropped on, which is the current tab.
++  OpenInStackWithActiveTab(browser, url);
++  return true;
++}
++
++// static
++void WrenTabStackBar::OpenInStackWithActiveTab(BrowserWindowInterface* browser,
++                                               const GURL& url) {
++  if (!browser || !url.is_valid()) {
++    return;
++  }
++  TabStripModel* model = browser->GetTabStripModel();
++  const int active = model->active_index();
++  if (active == TabStripModel::kNoTab || model->IsTabPinned(active)) {
++    chrome::AddTabAt(browser, url, -1, /*foreground=*/true);
++    return;
++  }
++  std::optional<tab_groups::TabGroupId> group =
++      model->GetTabGroupForTab(active);
++  if (!group) {
++    group = model->AddToNewGroup({active});
++  }
++  const TabGroup* tab_group = model->group_model()->GetTabGroup(*group);
++  const int at =
++      tab_group ? static_cast<int>(tab_group->ListTabs().end()) : active + 1;
++  chrome::AddTabAt(browser, url, at, /*foreground=*/true, *group);
++}
++
+ void WrenTabStackBar::OnTabStripModelChanged(
+     TabStripModel* tab_strip_model,
+     const TabStripModelChange& change,
+     const TabStripSelectionChange& selection) {
+   Rebuild();
++  if (selection.active_tab_changed() ||
++      change.type() != TabStripModelChange::kSelectionOnly) {
++    SyncVerticalStacks();
++  }
+ }
+ 
+ void WrenTabStackBar::OnTabGroupChanged(const TabGroupChange& change) {
+   Rebuild();
++  if (change.type == TabGroupChange::kCreated) {
++    SyncVerticalStacks();
++  }
+ }
+ 
+ void WrenTabStackBar::OnTabChangedAt(tabs::TabInterface* tab,
+                                      TabChangeType change_type) {
+-  // Titles and icons; only matters for tabs in the stack on show.
+-  TabStripModel* model = browser_->GetTabStripModel();
+-  const int index = model->GetIndexOfTab(tab);
+-  if (shown_group_ && index != TabStripModel::kNoTab &&
+-      model->GetTabGroupForTab(index) == shown_group_) {
+-    Rebuild();
+-  }
++  UpdateTabButton(tab);
+ }
+ 
+ void WrenTabStackBar::OnThemeChanged() {
+@@ -145,8 +564,8 @@
+     return;
+   }
+   const int count = static_cast<int>(tab_buttons_.size());
+-  // Insets (10 each side), the + button and the 2px gaps between children.
+-  const int room = width() - 20 - kAddButtonSize - 2 * count;
++  // Insets (10 each side), the + and lock buttons and the 2px gaps.
++  const int room = width() - 20 - 2 * kAddButtonSize - 2 * (count + 2);
+   const int full = TabStyle::Get()->GetStandardWidth(/*is_split=*/false);
+   const int each =
+       width() > 0 ? std::clamp(room / count, kButtonMinWidth, full) : full;
+@@ -158,17 +577,112 @@
+   InvalidateLayout();
+ }
+ 
++void WrenTabStackBar::SyncVerticalStacks() {
++  if (syncing_vertical_ || !VerticalStacksEnabled(browser_)) {
++    return;
++  }
++  base::AutoReset<bool> syncing(&syncing_vertical_, true);
++  TabStripModel* model = browser_->GetTabStripModel();
++  if (model->closing_all()) {
++    return;
++  }
++  // The stack with the current tab opens at once.
++  bool others_open = false;
++  const std::optional<tab_groups::TabGroupId> open = GroupOfActiveTab(model);
++  for (const tab_groups::TabGroupId& id :
++       model->group_model()->ListTabGroups()) {
++    const TabGroup* group = model->group_model()->GetTabGroup(id);
++    if (!group) {
++      continue;
++    }
++    const tab_groups::TabGroupVisualData* visuals = group->visual_data();
++    if (id == open && visuals->is_collapsed()) {
++      model->ChangeTabGroupVisuals(
++          id,
++          tab_groups::TabGroupVisualData(visuals->title(), visuals->color(),
++                                         /*is_collapsed=*/false),
++          group->IsCustomized());
++    } else if (id != open && !visuals->is_collapsed()) {
++      others_open = true;
++    }
++  }
++  if (others_open) {
++    close_stacks_timer_.Start(
++        FROM_HERE, base::Milliseconds(350),
++        base::BindOnce(&WrenTabStackBar::CloseUnusedVerticalStacks,
++                       base::Unretained(this)));
++  }
++}
++
++void WrenTabStackBar::CloseUnusedVerticalStacks() {
++  if (!VerticalStacksEnabled(browser_)) {
++    return;
++  }
++  if (TabDragController::IsActive()) {
++    close_stacks_timer_.Start(
++        FROM_HERE, base::Milliseconds(350),
++        base::BindOnce(&WrenTabStackBar::CloseUnusedVerticalStacks,
++                       base::Unretained(this)));
++    return;
++  }
++  base::AutoReset<bool> syncing(&syncing_vertical_, true);
++  TabStripModel* model = browser_->GetTabStripModel();
++  if (model->closing_all()) {
++    return;
++  }
++  const std::optional<tab_groups::TabGroupId> open = GroupOfActiveTab(model);
++  for (const tab_groups::TabGroupId& id :
++       model->group_model()->ListTabGroups()) {
++    const TabGroup* group = model->group_model()->GetTabGroup(id);
++    if (!group || id == open || group->visual_data()->is_collapsed()) {
++      continue;
++    }
++    const tab_groups::TabGroupVisualData* visuals = group->visual_data();
++    model->ChangeTabGroupVisuals(
++        id,
++        tab_groups::TabGroupVisualData(visuals->title(), visuals->color(),
++                                       /*is_collapsed=*/true),
++        group->IsCustomized());
++  }
++}
++
++void WrenTabStackBar::UpdateTabButton(tabs::TabInterface* tab) {
++  for (auto& [handle, view] : buttons_by_tab_) {
++    if (handle.Get() != tab) {
++      continue;
++    }
++    auto* button = static_cast<views::LabelButton*>(view.get());
++    if (TabUIHelper* helper = TabUIHelper::From(tab)) {
++      button->SetText(helper->GetTitle());
++      button->SetTooltipText(helper->GetTitle());
++      button->SetImageModel(views::Button::STATE_NORMAL, helper->GetFavicon());
++    }
++    return;
++  }
++}
++
+ void WrenTabStackBar::Rebuild() {
+   const bool was_shown = ShouldShow();
+   tab_buttons_.clear();
++  buttons_by_tab_.clear();
+   RemoveAllChildViews();
+   shown_group_.reset();
+ 
+   TabStripModel* model = browser_->GetTabStripModel();
+   const int active = model->active_index();
+-  if (StacksEnabled(browser_) && active != TabStripModel::kNoTab) {
+-    shown_group_ = model->GetTabGroupForTab(active);
++  const bool locked =
++      browser_->GetProfile()->GetPrefs()->GetBoolean(kLockedPref);
++  if (StacksEnabled(browser_)) {
++    shown_group_ = GroupOfActiveTab(model);
++    // Locked: keep the last stack on show while other tabs are open.
++    if (!shown_group_ && locked && last_group_ &&
++        model->group_model()->ContainsTabGroup(*last_group_)) {
++      shown_group_ = last_group_;
++    }
+   }
++  if (shown_group_) {
++    last_group_ = shown_group_;
++  }
+ 
+   if (shown_group_) {
+     const gfx::Range range =
+@@ -176,10 +690,12 @@
+     for (uint32_t i = range.start(); i < range.end(); ++i) {
+       tabs::TabInterface* tab = model->GetTabAtIndex(static_cast<int>(i));
+       TabUIHelper* helper = TabUIHelper::From(tab);
+-      auto button = std::make_unique<views::LabelButton>(
++      const bool is_active = static_cast<int>(i) == active;
++      auto button = std::make_unique<StackTabButton>(
++          this, tab->GetHandle(), is_active,
+           base::BindRepeating(&WrenTabStackBar::OnTabButtonPressed,
+-                              base::Unretained(this), tab->GetHandle()),
+-          helper ? helper->GetTitle() : std::u16string());
++                              base::Unretained(this), tab->GetHandle()));
++      button->SetText(helper ? helper->GetTitle() : std::u16string());
+       if (helper) {
+         button->SetImageModel(views::Button::STATE_NORMAL,
+                               helper->GetFavicon());
+@@ -190,12 +706,11 @@
+       button->SetTextSubpixelRenderingEnabled(false);
+       button->SetElideBehavior(gfx::ELIDE_TAIL);
+       button->SetMinSize(gfx::Size(kButtonMinWidth, kButtonHeight));
+-      button->SetMaxSize(gfx::Size(kButtonMaxWidth, kButtonHeight));
+-      button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
++      button->SetBorder(
++          views::CreateEmptyBorder(gfx::Insets::TLBR(0, 10, 0, kCloseRoom)));
+       button->SetImageLabelSpacing(8);
+       // Text in the tab colours, readable on the bar and on the active pill,
+       // set for every button state so nothing falls back to a dimmed default.
+-      const bool is_active = static_cast<int>(i) == active;
+       if (is_active) {
+         button->SetBackground(views::CreateRoundedRectBackground(
+             kColorTabBackgroundActiveFrameActive,
+@@ -211,7 +726,9 @@
+           button->SetTextColor(state, text);
+         }
+       }
+-      tab_buttons_.push_back(AddChildView(std::move(button)));
++      views::View* added = AddChildView(std::move(button));
++      tab_buttons_.push_back(added);
++      buttons_by_tab_.emplace_back(tab->GetHandle(), added);
+     }
+ 
+     auto add = std::make_unique<views::LabelButton>(
+@@ -230,6 +747,30 @@
+     add->SetMinSize(gfx::Size(kAddButtonSize, kAddButtonSize));
+     add->SetMaxSize(gfx::Size(kAddButtonSize, kAddButtonSize));
+     AddChildView(std::move(add));
++
++    // The lock, at the far end of the row as in Vivaldi.
++    views::View* spacer = AddChildView(std::make_unique<views::View>());
++    static_cast<views::BoxLayout*>(GetLayoutManager())
++        ->SetFlexForView(spacer, 1);
++    auto lock = std::make_unique<views::LabelButton>(
++        base::BindRepeating(&WrenTabStackBar::OnLockPressed,
++                            base::Unretained(this)),
++        std::u16string());
++    lock->SetImageModel(
++        views::Button::STATE_NORMAL,
++        ui::ImageModel::FromVectorIcon(
++            locked ? vector_icons::kLockFilledIcon : vector_icons::kLockIcon,
++            kColorTabForegroundInactiveFrameActive, 14));
++    const std::u16string lock_text =
++        locked ? u"Hide this row when you leave the stack"
++               : u"Keep this row showing";
++    lock->SetTooltipText(lock_text);
++    lock->SetAccessibleName(lock_text);
++    lock->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    lock->SetBorder(nullptr);
++    lock->SetMinSize(gfx::Size(kAddButtonSize, kAddButtonSize));
++    lock->SetMaxSize(gfx::Size(kAddButtonSize, kAddButtonSize));
++    AddChildView(std::move(lock));
+   }
+ 
+   UpdateButtonWidths();
+@@ -241,6 +782,22 @@
+   SchedulePaint();
+ }
+ 
++void WrenTabStackBar::OnLockPressed() {
++  // The pref observer rebuilds the bar; let the click finish first.
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](base::WeakPtr<WrenTabStackBar> bar) {
++                       if (!bar) {
++                         return;
++                       }
++                       PrefService* prefs =
++                           bar->browser_->GetProfile()->GetPrefs();
++                       prefs->SetBoolean(kLockedPref,
++                                         !prefs->GetBoolean(kLockedPref));
++                     },
++                     weak_factory_.GetWeakPtr()));
++}
++
+ void WrenTabStackBar::OnTabButtonPressed(tabs::TabHandle tab,
+                                          const ui::Event& event) {
+   const bool close = event.flags() & ui::EF_MIDDLE_MOUSE_BUTTON;
+@@ -270,6 +827,10 @@
+ }
+ 
+ void WrenTabStackBar::ActivateOrClose(tabs::TabHandle tab, bool close) {
++  RunTabCommand(tab, close ? TabCommand::kClose : TabCommand::kActivate);
++}
++
++void WrenTabStackBar::RunTabCommand(tabs::TabHandle tab, TabCommand command) {
+   tabs::TabInterface* tab_interface = tab.Get();
+   if (!tab_interface) {
+     return;
+@@ -279,12 +840,51 @@
+   if (index == TabStripModel::kNoTab) {
+     return;
+   }
+-  if (close) {
+-    model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE |
+-                                         TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+-  } else {
+-    model->ActivateTabAt(index, TabStripUserGestureDetails(
+-                                    TabStripUserGestureDetails::GestureType::kMouse));
++  constexpr int kCloseFlags = TabCloseTypes::CLOSE_USER_GESTURE |
++                              TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB;
++  switch (command) {
++    case TabCommand::kActivate:
++      model->ActivateTabAt(index,
++                           TabStripUserGestureDetails(
++                               TabStripUserGestureDetails::GestureType::kMouse));
++      break;
++    case TabCommand::kReload:
++      tab_interface->GetContents()->GetController().Reload(
++          content::ReloadType::NORMAL, /*check_for_repost=*/true);
++      break;
++    case TabCommand::kDuplicate:
++      chrome::DuplicateTabAt(browser_, index);
++      break;
++    case TabCommand::kRemoveFromStack:
++      model->RemoveFromGroup({index});
++      break;
++    case TabCommand::kClose:
++      model->CloseWebContentsAt(index, kCloseFlags);
++      break;
++    case TabCommand::kCloseOthers: {
++      const std::optional<tab_groups::TabGroupId> group =
++          model->GetTabGroupForTab(index);
++      if (!group) {
++        break;
++      }
++      std::vector<tabs::TabHandle> others;
++      const gfx::Range range =
++          model->group_model()->GetTabGroup(*group)->ListTabs();
++      for (uint32_t i = range.start(); i < range.end(); ++i) {
++        if (static_cast<int>(i) != index) {
++          others.push_back(
++              model->GetTabAtIndex(static_cast<int>(i))->GetHandle());
++        }
++      }
++      for (const tabs::TabHandle& other : others) {
++        const int at = other.Get() ? model->GetIndexOfTab(other.Get())
++                                   : TabStripModel::kNoTab;
++        if (at != TabStripModel::kNoTab) {
++          model->CloseWebContentsAt(at, kCloseFlags);
++        }
++      }
++      break;
++    }
+   }
+ }
+ 
+--- a/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.h
++++ b/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.h
+@@ -11,6 +11,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "ui/views/view_tracker.h"
+ #include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
+ #include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
+@@ -40,16 +41,22 @@
+   void MoveAttached(gfx::Point point_in_screen);
+ 
+   // Wren drag-to-stack, as in Vivaldi: when the pointer rests over the middle
+-  // of another tab, that tab stops moving out of the way and lights up, and
+-  // dropping there stacks the dragged tabs with it. Returns the tab to stack
+-  // with if the pointer has rested there long enough, and stops the
+-  // highlight.
++  // of another tab or stack, nothing moves, and after
++  // WrenTabStackBar::kStackDropDelay that tab lights up; dropping then stacks
++  // the dragged tabs with it. Returns the tab to stack with if the pointer has
++  // rested there long enough, and stops the highlight.
+   base::WeakPtr<content::WebContents> TakeStackTarget();
+ 
+  private:
+-  // Updates the tab under the pointer that the dragged tabs would stack with.
+-  // Returns true while there is one, so the tabs are not reordered.
+-  bool UpdateStackTarget(const gfx::Point& point_in_attached_context);
++  // With stacks on, the pointer decides where the dragged tabs go, so the tab
++  // under it never slides away: over the outer quarter of a tab or stack they
++  // move before or after it (`to_index`), over its middle half they hold
++  // still (`to_index` empty) and it becomes the stack target. Returns false
++  // when the pointer is over no tab, leaving the move to the usual rules.
++  bool UpdateStackTarget(const gfx::Point& point_in_attached_context,
++                         std::optional<int>* to_index);
++  // Lights up the stack target once the pointer has rested on it.
++  void ShowStackTarget();
+   void ClearStackTarget();
+   void MoveAttachedImpl(gfx::Point point_in_screen, bool just_attached);
+ 
+@@ -95,6 +102,7 @@
+   base::WeakPtr<content::WebContents> stack_target_;
+   base::TimeTicks stack_hover_start_;
+   views::ViewTracker stack_target_view_;
++  base::OneShotTimer stack_timer_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_DRAGGING_DRAGGING_TABS_SESSION_H_
+--- a/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.cc
++++ b/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.cc
+@@ -21,6 +21,7 @@
+ #include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
+ #include "chrome/browser/ui/views/tabs/tab.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
++#include "chrome/browser/ui/views/tabs/tab_group_header.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/views/view_utils.h"
+ #include "components/tab_groups/tab_group_id.h"
+@@ -46,8 +47,6 @@
+   return new_x;
+ }
+ 
+-// How long the pointer must rest over a tab before dropping stacks with it.
+-constexpr base::TimeDelta kStackHoverDelay = base::Milliseconds(300);
+ 
+ bool StacksEnabledFor(TabStripModel* model) {
+   for (BrowserWindowInterface* browser : GetAllBrowserWindowInterfaces()) {
+@@ -86,7 +85,7 @@
+ base::WeakPtr<content::WebContents> DraggingTabsSession::TakeStackTarget() {
+   base::WeakPtr<content::WebContents> target;
+   if (stack_target_ &&
+-      base::TimeTicks::Now() - stack_hover_start_ >= kStackHoverDelay) {
++      base::TimeTicks::Now() - stack_hover_start_ >= WrenTabStackBar::kStackDropDelay) {
+     target = stack_target_;
+   }
+   ClearStackTarget();
+@@ -94,104 +93,135 @@
+ }
+ 
+ void DraggingTabsSession::ClearStackTarget() {
++  stack_timer_.Stop();
+   if (auto* tab = views::AsViewClass<Tab>(stack_target_view_.view())) {
+     tab->HideHover(TabStyle::HideHoverStyle::kImmediate);
++  } else if (auto* header =
++                 views::AsViewClass<TabGroupHeader>(stack_target_view_.view())) {
++    header->SetWrenDropHighlight(false);
+   }
+   stack_target_view_.SetView(nullptr);
+   stack_target_.reset();
+ }
+ 
++void DraggingTabsSession::ShowStackTarget() {
++  if (auto* tab = views::AsViewClass<Tab>(stack_target_view_.view())) {
++    tab->ShowHover(TabStyle::ShowHoverStyle::kPronounced);
++  } else if (auto* header =
++                 views::AsViewClass<TabGroupHeader>(stack_target_view_.view())) {
++    header->SetWrenDropHighlight(true);
++  }
++}
++
+ bool DraggingTabsSession::UpdateStackTarget(
+-    const gfx::Point& point_in_attached_context) {
++    const gfx::Point& point_in_attached_context,
++    std::optional<int>* to_index) {
+   TabStripModel* model = attached_context_->GetTabStripModel();
+   const bool dragging_pinned = std::any_of(
+       drag_data_.tab_drag_data_.begin(), drag_data_.tab_drag_data_.end(),
+       [](const TabDragData& data) { return data.pinned; });
+-  views::View* dragged_view =
+-      drag_data_.source_view_drag_data()->attached_view;
+   if (drag_data_.group_header_drag_data_.has_value() || dragging_pinned ||
+-      !dragged_view || !dragged_view->parent() || !StacksEnabledFor(model)) {
++      !StacksEnabledFor(model)) {
+     ClearStackTarget();
+     return false;
+   }
+   views::View* context = base::to_address(attached_context_);
+-  const gfx::Rect dragged_rect = views::View::ConvertRectToTarget(
+-      dragged_view->parent(), context, dragged_view->bounds());
++  const int x = point_in_attached_context.x();
+ 
+-  // A tab or stack is a drop target while the dragged tab covers between 40%
+-  // and 85% of it: before the tab strip would slide it out of the way, and
+-  // short of passing it, so plain reordering still works by dragging on.
+-  auto overlap_of = [&](views::View* view) -> double {
++  auto is_dragged = [&](int index) {
++    content::WebContents* contents = model->GetWebContentsAt(index);
++    return std::any_of(
++        drag_data_.tab_drag_data_.begin(), drag_data_.tab_drag_data_.end(),
++        [&](const TabDragData& data) { return data.contents == contents; });
++  };
++  // How many dragged tabs sit before `index`: the model drops them before
++  // inserting, so later positions shift left by that many.
++  auto dragged_before = [&](int index) {
++    int count = 0;
++    for (int i = 0; i < index; ++i) {
++      count += is_dragged(i) ? 1 : 0;
++    }
++    return count;
++  };
++  auto span_of = [&](views::View* view) -> std::optional<gfx::Rect> {
+     if (!view || !view->GetVisible() || view->width() <= 0 ||
+         !view->parent()) {
+-      return 0;
++      return std::nullopt;
+     }
+-    const gfx::Rect rect =
+-        views::View::ConvertRectToTarget(view->parent(), context, view->bounds());
+-    gfx::Rect shared = rect;
+-    shared.Intersect(dragged_rect);
+-    const int base = std::min(rect.width(), dragged_rect.width());
+-    return base > 0 ? static_cast<double>(shared.width()) / base : 0;
++    return views::View::ConvertRectToTarget(view->parent(), context,
++                                            view->bounds());
+   };
+-  auto in_zone = [](double overlap) {
+-    return overlap >= 0.4 && overlap <= 0.85;
+-  };
+ 
++  // What is under the pointer: a lone tab, or a stack (shown as one tab).
++  views::View* under = nullptr;
++  gfx::Rect under_rect;
++  int first = -1;  // Model range of what is under the pointer.
++  int last = -1;
+   content::WebContents* target = nullptr;
+-  views::View* target_view = nullptr;
+-  for (int i = 0; i < model->count() && !target; ++i) {
+-    content::WebContents* contents = model->GetWebContentsAt(i);
+-    const bool is_dragged = std::any_of(
+-        drag_data_.tab_drag_data_.begin(), drag_data_.tab_drag_data_.end(),
+-        [&](const TabDragData& data) { return data.contents == contents; });
+-    if (is_dragged || model->IsTabPinned(i)) {
+-      continue;  // Pinned tabs can't be stacked.
++  for (int i = 0; i < model->count() && !under; ++i) {
++    if (is_dragged(i) || model->IsTabPinned(i)) {
++      continue;
+     }
+-    views::View* view = drag_position_delegate_->GetTabAt(i);
+-    if (in_zone(overlap_of(view))) {
+-      target = contents;
+-      target_view = view;
++    std::optional<gfx::Rect> rect = span_of(drag_position_delegate_->GetTabAt(i));
++    if (rect && x >= rect->x() && x < rect->right()) {
++      under = drag_position_delegate_->GetTabAt(i);
++      under_rect = *rect;
++      first = last = i;
++      target = model->GetWebContentsAt(i);
+     }
+   }
+-  // A stack shows as one tab (its header); dropping on it adds to the stack.
+-  if (!target) {
++  if (!under) {
+     for (const tab_groups::TabGroupId& group :
+          model->group_model()->ListTabGroups()) {
+       views::View* header = attached_context_->GetTabGroupHeader(group);
+-      if (!in_zone(overlap_of(header))) {
++      std::optional<gfx::Rect> rect = span_of(header);
++      if (!rect || x < rect->x() || x >= rect->right()) {
+         continue;
+       }
+       const gfx::Range range =
+           model->group_model()->GetTabGroup(group)->ListTabs();
+-      for (uint32_t i = range.start(); i < range.end() && !target; ++i) {
+-        content::WebContents* contents =
+-            model->GetWebContentsAt(static_cast<int>(i));
+-        const bool is_dragged = std::any_of(
+-            drag_data_.tab_drag_data_.begin(), drag_data_.tab_drag_data_.end(),
+-            [&](const TabDragData& data) { return data.contents == contents; });
+-        if (!is_dragged) {
+-          target = contents;
+-          target_view = header;
++      for (uint32_t i = range.start(); i < range.end(); ++i) {
++        if (!is_dragged(static_cast<int>(i))) {
++          target = model->GetWebContentsAt(static_cast<int>(i));
++          break;
+         }
+       }
+-      if (target) {
+-        break;
++      if (!target) {
++        continue;  // A stack of only the dragged tabs.
+       }
++      under = header;
++      under_rect = *rect;
++      first = static_cast<int>(range.start());
++      last = static_cast<int>(range.end()) - 1;
++      break;
+     }
+   }
+-
+-  if (!target) {
++  if (!under) {
+     ClearStackTarget();
+     return false;
++  }
++
++  const int quarter = under_rect.width() / 4;
++  if (x < under_rect.x() + quarter) {
++    ClearStackTarget();
++    *to_index = first - dragged_before(first);
++    return true;
++  }
++  if (x >= under_rect.right() - quarter) {
++    ClearStackTarget();
++    *to_index = last + 1 - dragged_before(last + 1);
++    return true;
+   }
++  // The middle: hold still over it, and light it up once rested on.
++  *to_index = std::nullopt;
+   if (stack_target_.get() != target) {
+     ClearStackTarget();
+     stack_target_ = target->GetWeakPtr();
+     stack_hover_start_ = base::TimeTicks::Now();
+-    if (auto* tab = views::AsViewClass<Tab>(target_view)) {
+-      tab->ShowHover(TabStyle::ShowHoverStyle::kPronounced);
+-      stack_target_view_.SetView(tab);
+-    }
++    stack_target_view_.SetView(under);
++    stack_timer_.Start(FROM_HERE, WrenTabStackBar::kStackDropDelay,
++                       base::BindOnce(&DraggingTabsSession::ShowStackTarget,
++                                      base::Unretained(this)));
+   }
+   return true;
+ }
+@@ -218,7 +248,7 @@
+       views::View::ConvertPointFromScreen(base::to_address(attached_context_),
+                                           point_in_screen);
+ 
+-  const int to_index =
++  const int default_to_index =
+       drag_position_delegate_->GetInsertionIndexForDraggedBounds(
+           GetDraggedViewTabStripBounds(dragged_view_point),
+           drag_data_.attached_views(), drag_data_.num_dragging_tabs());
+@@ -226,7 +256,7 @@
+   constexpr int kHorizontalMoveThreshold = 16;  // DIPs.
+   const int threshold = base::ClampRound(
+       static_cast<double>(
+-          drag_position_delegate_->GetTabAt(to_index)->bounds().width()) /
++          drag_position_delegate_->GetTabAt(default_to_index)->bounds().width()) /
+       TabStyle::Get()->GetStandardWidth(/*is_split=*/false) *
+       kHorizontalMoveThreshold);
+ 
+@@ -235,12 +265,24 @@
+   // jitter), or if this the first move and the tabs are not consecutive, or if
+   // we have just attached to a new tabstrip and need to move to the correct
+   // initial position.
+-  // Wren: hold still over another tab to stack with it instead of moving.
+-  const bool over_stack_target =
++  // Wren: with stacks, the pointer decides (see UpdateStackTarget).
++  std::optional<int> wren_index;
++  const bool wren_decides =
+       !just_attached && !initial_move_ &&
+-      UpdateStackTarget(point_in_attached_context);
+-  if (just_attached ||
+-      (!over_stack_target &&
++      UpdateStackTarget(point_in_attached_context, &wren_index);
++  int to_index = default_to_index;
++  bool wren_moves = false;
++  if (wren_decides && wren_index) {
++    to_index = std::clamp(*wren_index, 0,
++                          attached_context_->GetTabStripModel()->count() -
++                              drag_data_.num_dragging_tabs());
++    const int first_dragged =
++        attached_context_->GetTabStripModel()->GetIndexOfWebContents(
++            drag_data_.tab_drag_data_.front().contents);
++    wren_moves = first_dragged != to_index;
++  }
++  if (just_attached || wren_moves ||
++      (!wren_decides &&
+        abs(point_in_attached_context.x() - last_move_attached_context_loc_) >
+            threshold) ||
+       (initial_move_ && !AreTabsConsecutive())) {
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
+ 
++#include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
++
+ #include <algorithm>
+ #include <memory>
+ #include <optional>
+@@ -2184,6 +2186,12 @@
+         TabStripModel* stack_model = nullptr;
+         if (dragging_tabs_session_) {
+           stack_target = dragging_tabs_session_->TakeStackTarget();
++        } else if (attached_context_) {
++          // The vertical tab strip notes its target with the stack bar.
++          stack_target = WrenTabStackBar::TakePendingStackTarget(
++              attached_context_->GetTabStripModel());
++        }
++        {
+           if (stack_target) {
+             stack_model = attached_context_->GetTabStripModel();
+             for (const TabDragData& data : drag_data_.tab_drag_data_) {
+@@ -2213,6 +2221,12 @@
+   // closure events that synchronously destroyed the owning window and `this`.
+   if (!ref) {
+     return;
++  }
++
++  // A cancelled drag leaves no stack target behind.
++  if (attached_context_) {
++    WrenTabStackBar::SetPendingStackTarget(
++        attached_context_->GetTabStripModel(), nullptr);
+   }
+ 
+   // Clear out drag data so we don't attempt to do anything with it.
+@@ -2236,40 +2250,10 @@
+     TabStripModel* model,
+     content::WebContents* target,
+     const std::vector<base::WeakPtr<content::WebContents>>& dragged) {
+-  const int target_index = model->GetIndexOfWebContents(target);
+-  if (target_index == TabStripModel::kNoTab) {
+-    return;
+-  }
+-  std::vector<int> dragged_indices;
+-  for (const auto& contents : dragged) {
+-    if (!contents) {
+-      continue;
+-    }
+-    const int index = model->GetIndexOfWebContents(contents.get());
+-    if (index != TabStripModel::kNoTab && index != target_index) {
+-      dragged_indices.push_back(index);
+-    }
+-  }
+-  if (dragged_indices.empty()) {
++  if (!target || model->GetIndexOfWebContents(target) == TabStripModel::kNoTab) {
+     return;
+   }
+-  std::sort(dragged_indices.begin(), dragged_indices.end());
+-  content::WebContents* first_dragged =
+-      model->GetWebContentsAt(dragged_indices.front());
+-  if (std::optional<tab_groups::TabGroupId> group =
+-          model->GetTabGroupForTab(target_index)) {
+-    model->AddToExistingGroup(dragged_indices, *group);
+-  } else {
+-    std::vector<int> indices = dragged_indices;
+-    indices.push_back(target_index);
+-    std::sort(indices.begin(), indices.end());
+-    model->AddToNewGroup(indices);
+-  }
+-  // Show the tab that was dragged, in the stack bar.
+-  const int active = model->GetIndexOfWebContents(first_dragged);
+-  if (active != TabStripModel::kNoTab) {
+-    model->ActivateTabAt(active);
+-  }
++  WrenTabStackBar::StackTabs(target->GetWeakPtr(), dragged);
+ }
+ 
+ void TabDragController::RevertDrag() {
+--- a/chrome/browser/ui/views/tabs/tab_group_header.h
++++ b/chrome/browser/ui/views/tabs/tab_group_header.h
+@@ -117,6 +117,10 @@
+   // Returns the title text for testing.
+   std::u16string_view GetTitleTextForTesting() const;
+ 
++  // Wren tab stacks: lights the stack up while a dragged tab rests on it, to
++  // show that dropping there adds the tab to the stack.
++  void SetWrenDropHighlight(bool highlight);
++
+   bool is_collapsed_for_testing() const { return is_collapsed_; }
+   views::View* title_chip_for_testing() const { return title_chip_; }
+   TabGroupUnfocusButton* unfocus_chip_for_testing() const {
+@@ -190,6 +194,7 @@
+   // Wren tab stacks: the tab count badge, shown when the group is a stack.
+   raw_ptr<views::Label> wren_stack_count_ = nullptr;
+   bool wren_stacked_ = false;
++  bool wren_drop_highlight_ = false;
+ 
+   const raw_ref<const TabGroupStyleViews> group_style_;
+   const raw_ptr<const TabStyle> tab_style_;
+--- a/chrome/browser/ui/views/tabs/tab_group_header.cc
++++ b/chrome/browser/ui/views/tabs/tab_group_header.cc
+@@ -900,6 +900,15 @@
+   return latest;
+ }
+ 
++void TabGroupHeader::SetWrenDropHighlight(bool highlight) {
++  if (wren_drop_highlight_ == highlight) {
++    return;
++  }
++  wren_drop_highlight_ = highlight;
++  VisualsChanged();
++  SchedulePaint();
++}
++
+ void TabGroupHeader::CreateHeaderAsStack() {
+   if (group().has_value() && tab_slot_controller_->GetBrowserWindowInterface()) {
+     wren_stack_hover_card::MaybeShowForDebug(
+@@ -927,8 +936,12 @@
+       std::max(0, (std::max(height(), tab_height) - chip_height) / 2);
+   const gfx::Point origin = TabGroupStyle::GetTitleChipOffset(std::nullopt);
+   title_chip_->SetBounds(origin.x(), chip_y, width, chip_height);
+-  if (is_active) {
++  if (wren_drop_highlight_) {
+     title_chip_->SetBackground(views::CreateRoundedRectBackground(
++        kColorTabBackgroundInactiveHoverFrameActive,
++        views::WrenCapCornerRadius(8)));
++  } else if (is_active) {
++    title_chip_->SetBackground(views::CreateRoundedRectBackground(
+         frame_active ? kColorTabBackgroundActiveFrameActive
+                      : kColorTabBackgroundActiveFrameInactive,
+         views::WrenCapCornerRadius(8)));
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -128,6 +128,7 @@
+   // Wren: two-level tab stacks in the Classic layout (see WrenTabStackBar).
+   // Off: tab groups show Phi-style, one level. On: Vivaldi-style stacks.
+   registry->RegisterBooleanPref("wren.tabs.stacks", true);
++  registry->RegisterBooleanPref("wren.tabs.stacks_bar_locked", false);
+   // Wren: theme editor settings (see wren_theme.h).
+   wren_theme::RegisterProfilePrefs(registry);
+   // Wren: open settings in a window of their own.
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -394,7 +394,7 @@
+       Show tab groups as stacks
+     </message>
+     <message name="IDS_SETTINGS_WREN_TAB_STACKS_SUBLABEL" desc="Explains tab stacks under the toggle.">
+-      Each group takes one place in the tab row, and its tabs open in a second row underneath, as in Vivaldi. Comfortable layout only.
++      Each group takes one place in the tab row, and its tabs open in a second row underneath, as in Vivaldi. In the sidebar, a stack opens while you use it. Hold a dragged tab over another to stack them.
+     </message>
+     <message name="IDS_SETTINGS_BROWSER_ZEN_MODE" desc="Label for the toggle that enables zen mode, hiding browser chrome until hover.">
+       Frameless mode
+--- a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h
++++ b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.h
+@@ -10,6 +10,7 @@
+ #include "base/memory/raw_ref.h"
+ #include "base/scoped_multi_source_observation.h"
+ #include "base/scoped_observation.h"
++#include "base/timer/timer.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_scroll_handler.h"
+ #include "chrome/browser/ui/views/tabs/dragging/tab_drag_target.h"
+ #include "ui/gfx/animation/animation_delegate.h"
+@@ -17,6 +18,7 @@
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/vector2d.h"
+ #include "ui/views/view_observer.h"
++#include "ui/views/view_tracker.h"
+ 
+ class TabCollectionNode;
+ class TabDragHandler;
+@@ -278,6 +280,17 @@
+ 
+   base::OnceClosureList on_will_destroy_callback_list_;
+ 
++  // Wren drag-to-stack in the vertical tab strip, as in Vivaldi: while the
++  // pointer rests over the middle of a tab or closed stack, nothing moves,
++  // and after WrenTabStackBar::kStackDropDelay that tab lights up; dropping
++  // then stacks the dragged tabs with it (see TabDragController). Returns
++  // true while the pointer is over such a middle, so the tabs keep still.
++  bool HandleWrenStackDrag(const gfx::Point& point_in_container);
++  void ClearWrenStackTarget();
++  void ShowWrenStackTarget();
++  views::ViewTracker wren_stack_view_;
++  gfx::Insets wren_stack_view_insets_;
++  base::OneShotTimer wren_stack_timer_;
+   // True while resetting drag state in ResetDragState().
+   bool is_resetting_drag_state_ = false;
+ };
+--- a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
++++ b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
+@@ -17,6 +17,17 @@
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
++#include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
++#include "chrome/browser/ui/views/tabs/common/tab_view.h"
++#include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/tabs/public/tab_group.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/views/border.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_utils.h"
+ #include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
+@@ -32,6 +43,36 @@
+ 
+ namespace {
+ 
++// Lights up a tab or stack that a dragged tab rests on. Keeps the view's own
++// insets, so nothing inside it moves.
++class WrenStackDropRing : public views::Border {
++ public:
++  explicit WrenStackDropRing(const gfx::Insets& insets) : insets_(insets) {}
++
++  void Paint(const views::View& view, gfx::Canvas* canvas) override {
++    const ui::ColorProvider* colors = view.GetColorProvider();
++    if (!colors) {
++      return;
++    }
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setStyle(cc::PaintFlags::kStroke_Style);
++    flags.setStrokeWidth(2);
++    flags.setColor(colors->GetColor(ui::kColorFocusableBorderFocused));
++    gfx::RectF bounds(view.GetLocalBounds());
++    bounds.Inset(1);
++    canvas->DrawRoundRect(bounds, 8, flags);
++  }
++  gfx::Insets GetInsets() const override { return insets_; }
++  gfx::Size GetMinimumSize() const override {
++    return gfx::Size(insets_.width(), insets_.height());
++  }
++
++ private:
++  const gfx::Insets insets_;
++};
++
++
+ // Calculates the offset of the source dragged view (i.e. the main view being
+ // dragged) from the mouse.
+ gfx::Vector2d GetSourceViewOffsetFromMouse(
+@@ -153,6 +194,7 @@
+ }
+ 
+ void DraggedTabsContainer::OnTabDragExited(const gfx::Point& point_in_screen) {
++  ClearWrenStackTarget();
+   ResetDragState();
+   auto* scroll_view = GetScrollViewForContainer();
+   CHECK(scroll_view);
+@@ -165,6 +207,14 @@
+   // views to animate into their final slots.
+   auto animate_layout =
+       collection_node_->GetController()->ScopedAnimateLayout();
++  // Only the highlight goes: TabDragController takes the target on a drop.
++  wren_stack_timer_.Stop();
++  if (views::View* view = wren_stack_view_.view()) {
++    view->SetBorder(wren_stack_view_insets_.IsEmpty()
++                        ? nullptr
++                        : views::CreateEmptyBorder(wren_stack_view_insets_));
++  }
++  wren_stack_view_.SetView(nullptr);
+   ResetDragState();
+   auto* scroll_view = GetScrollViewForContainer();
+   CHECK(scroll_view);
+@@ -692,6 +742,9 @@
+ void DraggedTabsContainer::HandleTabDragInContainer(
+     const gfx::Rect& dragged_tab_bounds,
+     const gfx::Point& point_in_container) {
++  if (HandleWrenStackDrag(point_in_container)) {
++    return;
++  }
+   // Only reorder tabs if the drag has moved beyond a minimum threshold since
+   // the last move to prevent rapid jitter and oscillation.
+   if (drag_axes_ == DragAxes::kHorizontalOnly &&
+@@ -839,4 +892,137 @@
+     }
+   }
+   return nullptr;
++}
++
++void DraggedTabsContainer::ClearWrenStackTarget() {
++  wren_stack_timer_.Stop();
++  if (views::View* view = wren_stack_view_.view()) {
++    view->SetBorder(wren_stack_view_insets_.IsEmpty()
++                        ? nullptr
++                        : views::CreateEmptyBorder(wren_stack_view_insets_));
++    view->SchedulePaint();
++  }
++  wren_stack_view_.SetView(nullptr);
++  if (collection_node_) {
++    WrenTabStackBar::SetPendingStackTarget(
++        GetDragHandler().GetTabStripModel(), nullptr);
++  }
++}
++
++void DraggedTabsContainer::ShowWrenStackTarget() {
++  if (views::View* view = wren_stack_view_.view()) {
++    wren_stack_view_insets_ = view->GetInsets();
++    view->SetBorder(
++        std::make_unique<WrenStackDropRing>(wren_stack_view_insets_));
++    view->SchedulePaint();
++  }
+ }
++
++bool DraggedTabsContainer::HandleWrenStackDrag(
++    const gfx::Point& point_in_container) {
++  if (!collection_node_ ||
++      collection_node_->type() != TabCollectionNode::Type::UNPINNED) {
++    return false;
++  }
++  TabDragHandler& drag_handler = GetDragHandler();
++  TabStripModel* model = drag_handler.GetTabStripModel();
++  if (!model ||
++      !WrenTabStackBar::VerticalStacksEnabled(
++          WrenTabStackBar::BrowserFor(model)) ||
++      drag_handler.IsDraggingPinnedTabs() || drag_handler.IsDraggingGroups()) {
++    ClearWrenStackTarget();
++    return false;
++  }
++
++  // With stacks on, the pointer decides, so the row under it never slides
++  // away: over the top or bottom quarter of a row the dragged tabs move before
++  // or after it, over its middle they hold still and it becomes the stack
++  // target (a tab, or a closed stack).
++  const views::ProposedLayout& layout = GetLayoutForDrag();
++  const int y = point_in_container.y();
++  views::View* under = nullptr;
++  gfx::Rect under_bounds;
++  const TabCollectionNode* under_node = nullptr;
++  const TabCollectionNode* next_node = nullptr;
++  bool over_dragged = false;
++  for (const auto& child_layout : layout.child_layouts) {
++    views::View* child = child_layout.child_view;
++    if (!child_layout.visible) {
++      continue;
++    }
++    const bool dragging = drag_handler.IsViewDragging(*child);
++    if (under) {
++      if (!dragging) {
++        next_node = GetCollectionNodeFromView(*child);
++        break;
++      }
++      continue;
++    }
++    if (y < child_layout.bounds.y() || y >= child_layout.bounds.bottom()) {
++      continue;
++    }
++    if (dragging) {
++      over_dragged = true;
++      break;
++    }
++    under = child;
++    under_bounds = child_layout.bounds;
++    under_node = GetCollectionNodeFromView(*child);
++  }
++  if (over_dragged) {
++    // Over the dragged tabs' own place: keep everything where it is.
++    ClearWrenStackTarget();
++    return true;
++  }
++  if (!under || !under_node) {
++    ClearWrenStackTarget();
++    return false;
++  }
++
++  const int quarter = under_bounds.height() / 4;
++  const bool in_top = y < under_bounds.y() + quarter;
++  const bool in_bottom = y >= under_bounds.bottom() - quarter;
++  if (in_top || in_bottom) {
++    ClearWrenStackTarget();
++    if (drag_handler.HandleDraggedTabsIntoPosition(
++            *collection_node_, in_top ? under_node : next_node)) {
++      host_view_->InvalidateLayout();
++    }
++    return true;
++  }
++
++  content::WebContents* target = nullptr;
++  if (auto* tab_view = views::AsViewClass<TabView>(under)) {
++    if (const tabs::TabInterface* tab = tab_view->GetTabInterface()) {
++      target = tab->GetContents();
++    }
++  } else if (auto* group_view = views::AsViewClass<TabGroupView>(under)) {
++    const TabGroup& group = group_view->GetTabGroup();
++    if (group.visual_data()->is_collapsed()) {
++      const gfx::Range range = group.ListTabs();
++      for (uint32_t i = range.start(); i < range.end() && !target; ++i) {
++        content::WebContents* contents =
++            model->GetWebContentsAt(static_cast<int>(i));
++        views::View* tab = drag_handler.GetTabForContents(contents);
++        if (!tab || !drag_handler.IsViewDragging(*tab)) {
++          target = contents;
++        }
++      }
++    }
++  }
++  if (!target) {
++    // An open stack or a split view: hold still, but nothing to stack with.
++    ClearWrenStackTarget();
++    return true;
++  }
++  if (wren_stack_view_.view() != under) {
++    ClearWrenStackTarget();
++    wren_stack_view_.SetView(under);
++    WrenTabStackBar::SetPendingStackTarget(model, target->GetWeakPtr());
++    wren_stack_timer_.Start(
++        FROM_HERE, WrenTabStackBar::kStackDropDelay,
++        base::BindOnce(&DraggedTabsContainer::ShowWrenStackTarget,
++                       base::Unretained(this)));
++  }
++  return true;
++}
+\ No newline at end of file
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
++
++#include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
+ 
+ #include <algorithm>
+ #include <variant>
+@@ -378,6 +380,23 @@
+     return;
+   }
+ 
++  // Wren tab stacks: a stack opens while one of its tabs is the current tab,
++  // so clicking it switches to the tab used last in it, and clicking the open
++  // stack leaves it as it is.
++  if (browser_view_ &&
++      WrenTabStackBar::VerticalStacksEnabled(browser_view_->browser())) {
++    tabs::TabInterface* current = model_->GetActiveTab();
++    if (!current || current->GetGroup() != group->id()) {
++      const int last_used = WrenTabStackBar::LastUsedTabIn(model_, group->id());
++      if (last_used != TabStripModel::kNoTab) {
++        model_->ActivateTabAt(
++            last_used, TabStripUserGestureDetails(
++                           TabStripUserGestureDetails::GestureType::kMouse));
++      }
++    }
++    return;
++  }
++
+   bool is_currently_collapsed = group->visual_data()->is_collapsed();
+   bool should_toggle_group = true;
+ 
+--- a/content/public/browser/web_contents_view_delegate.h
++++ b/content/public/browser/web_contents_view_delegate.h
+@@ -19,6 +19,12 @@
+ #include "content/common/content_export.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
++class GURL;
++
++namespace gfx {
++class PointF;
++}
++
+ #if defined(__OBJC__)
+ #if BUILDFLAG(IS_MAC)
+ @protocol RenderWidgetHostViewMacDelegate;
+@@ -108,6 +114,16 @@
+   // Notifies the delegate that the drag operation has ended.
+   virtual void WebContentsDragEnded();
+ 
++  // Wren: lets the embedder take a link dragged to the edge of the page.
++  // `location_in_view` is from the page's top-left. WrenEdgeDragOver returns
++  // true while the embedder would take a drop there; WrenEdgeDrop returns
++  // true if it took the drop, and the page then gets none.
++  virtual bool WrenEdgeDragOver(const gfx::PointF& location_in_view,
++                                bool has_url);
++  virtual void WrenEdgeDragExited();
++  virtual bool WrenEdgeDrop(const gfx::PointF& location_in_view,
++                            const GURL& url);
++
+ #if BUILDFLAG(IS_ANDROID)
+   virtual bool ShouldShowBlurTransitionAnimation(
+       NavigationHandle* navigation_handle);
+--- a/content/public/browser/web_contents_view_delegate.cc
++++ b/content/public/browser/web_contents_view_delegate.cc
+@@ -72,6 +72,19 @@
+ 
+ void WebContentsViewDelegate::WebContentsDragEnded() {}
+ 
++bool WebContentsViewDelegate::WrenEdgeDragOver(
++    const gfx::PointF& location_in_view,
++    bool has_url) {
++  return false;
++}
++
++void WebContentsViewDelegate::WrenEdgeDragExited() {}
++
++bool WebContentsViewDelegate::WrenEdgeDrop(const gfx::PointF& location_in_view,
++                                           const GURL& url) {
++  return false;
++}
++
+ #if BUILDFLAG(IS_ANDROID)
+ bool WebContentsViewDelegate::ShouldShowBlurTransitionAnimation(
+     NavigationHandle* navigation_handle) {
+--- a/content/browser/web_contents/web_contents_view_mac.mm
++++ b/content/browser/web_contents/web_contents_view_mac.mm
+@@ -42,6 +42,7 @@
+ #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
+ #include "mojo/public/cpp/bindings/pending_associated_remote.h"
+ #include "third_party/blink/public/common/tokens/tokens.h"
++#include "ui/base/dragdrop/drag_drop_types.h"
+ #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
+ #include "ui/display/display_util.h"
+ #include "ui/gfx/mac/coordinate_conversion.h"
+@@ -623,17 +624,42 @@
+ }
+ 
+ void WebContentsViewMac::DraggingExited() {
++  if (delegate_) {
++    delegate_->WrenEdgeDragExited();
++  }
+   [drag_dest_ draggingExited];
+ }
+ 
+ bool WebContentsViewMac::DraggingUpdated(DraggingInfoPtr dragging_info,
+                                          uint32_t* out_result) {
+   *out_result = [drag_dest_ draggingUpdated:dragging_info.get()];
++  // Wren: a link over the edge of the page can be dropped to stack it.
++  if (delegate_ &&
++      delegate_->WrenEdgeDragOver(dragging_info->location_in_view,
++                                  dragging_info->url.has_value())) {
++    const uint64_t allowed = ui::DragDropTypes::DragOperationToNSDragOperation(
++        dragging_info->operation_mask);
++    *out_result = static_cast<uint32_t>(
++        (allowed & NSDragOperationCopy)   ? NSDragOperationCopy
++        : (allowed & NSDragOperationLink) ? NSDragOperationLink
++                                          : allowed);
++  }
+   return true;
+ }
+ 
+ bool WebContentsViewMac::PerformDragOperation(DraggingInfoPtr dragging_info,
+                                               bool* out_result) {
++  if (delegate_ && dragging_info->url.has_value() &&
++      delegate_->WrenEdgeDrop(dragging_info->location_in_view,
++                              *dragging_info->url)) {
++    // The browser took the link; the page sees the drag leave instead.
++    [drag_dest_ draggingExited];
++    *out_result = true;
++    return true;
++  }
++  if (delegate_) {
++    delegate_->WrenEdgeDragExited();
++  }
+   *out_result = [drag_dest_ performDragOperation:dragging_info.get()
+                      withWebContentsViewDelegate:delegate_.get()];
+   return true;
+--- a/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views_mac.h
++++ b/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views_mac.h
+@@ -58,6 +58,11 @@
+   bool TakeFocus(bool reverse) override;
+   void OnPerformingDrop(const content::DropData& drop_data,
+                         DropCompletionCallback callback) override;
++  bool WrenEdgeDragOver(const gfx::PointF& location_in_view,
++                        bool has_url) override;
++  void WrenEdgeDragExited() override;
++  bool WrenEdgeDrop(const gfx::PointF& location_in_view,
++                    const GURL& url) override;
+ 
+   // ContextMenuDelegate:
+   std::unique_ptr<RenderViewContextMenuBase> BuildMenu(
+--- a/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views_mac.mm
++++ b/chrome/browser/ui/views/tab_contents/chrome_web_contents_view_delegate_views_mac.mm
+@@ -17,6 +17,7 @@
+ #include "chrome/browser/ui/tab_contents/chrome_web_contents_menu_helper.h"
+ #include "chrome/browser/ui/tab_contents/chrome_web_contents_view_handle_drop.h"
+ #include "chrome/browser/ui/ui_features.h"
++#include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
+ #include "chrome/browser/ui/views/sad_tab_view.h"
+ #include "chrome/browser/ui/views/tab_contents/chrome_web_contents_view_focus_helper.h"
+ #include "components/remote_cocoa/browser/window.h"
+@@ -29,7 +30,9 @@
+ #include "ui/base/base_window.h"
+ #include "ui/base/clipboard/clipboard.h"
+ #include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
++#include "ui/gfx/geometry/point_f.h"
+ #include "ui/views/widget/widget.h"
++#include "url/gurl.h"
+ 
+ ChromeWebContentsViewDelegateViewsMac::ChromeWebContentsViewDelegateViewsMac(
+     content::WebContents* web_contents)
+@@ -192,6 +195,23 @@
+   return menu;
+ }
+ 
++bool ChromeWebContentsViewDelegateViewsMac::WrenEdgeDragOver(
++    const gfx::PointF& location_in_view,
++    bool has_url) {
++  return WrenTabStackBar::HandleEdgeDragOver(web_contents_, location_in_view,
++                                             has_url);
++}
++
++void ChromeWebContentsViewDelegateViewsMac::WrenEdgeDragExited() {
++  WrenTabStackBar::EndEdgeDrag();
++}
++
++bool ChromeWebContentsViewDelegateViewsMac::WrenEdgeDrop(
++    const gfx::PointF& location_in_view,
++    const GURL& url) {
++  return WrenTabStackBar::HandleEdgeDrop(web_contents_, location_in_view, url);
++}
++
+ void ChromeWebContentsViewDelegateViewsMac::ShowMenu(
+     std::unique_ptr<RenderViewContextMenuBase> menu) {
+   context_menu_ = std::move(menu);
+--- a/chrome/browser/ui/views/tab_contents/BUILD.gn
++++ b/chrome/browser/ui/views/tab_contents/BUILD.gn
+@@ -62,6 +62,7 @@
+       "//chrome/browser/ui/browser_window",
+       "//chrome/browser/ui/cocoa",
+       "//chrome/browser/ui/tab_contents",
++      "//chrome/browser/ui/views/frame:top_container_view",
+       "//components/remote_cocoa/browser",
+       "//content/public/common",
+     ]

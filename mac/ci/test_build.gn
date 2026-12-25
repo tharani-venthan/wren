@@ -1,0 +1,7 @@
+
+# Test builds for friends: quicker to compile and link on GitHub's small
+# machines, a little slower to browse with than a final release build.
+use_thin_lto=false
+symbol_level=0
+enable_dsyms=false
+treat_warnings_as_errors=false

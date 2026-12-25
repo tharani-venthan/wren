@@ -1,0 +1,344 @@
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/wren_spaces_button.h
+@@ -0,0 +1,65 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_SPACES_BUTTON_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_SPACES_BUTTON_H_
++
++#include <memory>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_observer.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class MenuRunner;
++}
++
++// Wren spaces in the horizontal tab bar, as in Vivaldi: a button at the start
++// of the tab row showing the current space, whose menu lists every space with
++// its tab count (the current one ticked), plus "New space…" and "Edit
++// space…". Spaces are the same as the sidebar's (see WrenWorkspaceSwitcher).
++class WrenSpacesButton : public views::LabelButton,
++                         public ui::SimpleMenuModel::Delegate,
++                         public views::WidgetObserver {
++  METADATA_HEADER(WrenSpacesButton, views::LabelButton)
++
++ public:
++  explicit WrenSpacesButton(BrowserWindowInterface* browser);
++  WrenSpacesButton(const WrenSpacesButton&) = delete;
++  WrenSpacesButton& operator=(const WrenSpacesButton&) = delete;
++  ~WrenSpacesButton() override;
++
++ private:
++  void UpdateLabel();
++  void ShowMenu();
++
++  // ui::SimpleMenuModel::Delegate:
++  bool IsCommandIdChecked(int command_id) const override;
++  void ExecuteCommand(int command_id, int event_flags) override;
++
++  // views::View:
++  void AddedToWidget() override;
++  void RemovedFromWidget() override;
++
++  // views::WidgetObserver:
++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
++
++  raw_ptr<BrowserWindowInterface> browser_;
++  std::vector<raw_ptr<BrowserWindowInterface>> menu_spaces_;
++  std::unique_ptr<ui::SimpleMenuModel> menu_model_;
++  std::unique_ptr<views::MenuRunner> menu_runner_;
++  base::ScopedObservation<views::Widget, views::WidgetObserver>
++      widget_observation_{this};
++  base::WeakPtrFactory<WrenSpacesButton> weak_factory_{this};
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_SPACES_BUTTON_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/wren_spaces_button.cc
+@@ -0,0 +1,164 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/tabs/vertical/wren_spaces_button.h"
++
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/tabs/vertical/wren_space_dialog.h"
++#include "chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h"
++#include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/view_class_properties.h"
++
++namespace {
++
++constexpr int kNewSpace = 1;
++constexpr int kEditSpace = 2;
++constexpr int kFirstSpace = 1000;
++
++std::u16string TitleOf(BrowserWindowInterface* browser) {
++  return base::UTF8ToUTF16(
++      WindowMetadataController::From(browser)->user_title());
++}
++
++// The icon if the space has one, else the first letter of its name.
++std::u16string Badge(const std::u16string& title) {
++  const auto [name, icon] = SplitWrenSpaceTitle(title);
++  if (!icon.empty()) {
++    return icon;
++  }
++  return name.empty() ? u"" : name.substr(0, 1);
++}
++
++}  // namespace
++
++WrenSpacesButton::WrenSpacesButton(BrowserWindowInterface* browser)
++    : views::LabelButton(base::BindRepeating(&WrenSpacesButton::ShowMenu,
++                                             base::Unretained(this))),
++      browser_(browser) {
++  SetTooltipText(u"Spaces");
++  SetHorizontalAlignment(gfx::ALIGN_CENTER);
++  // The tab strip is see-through; subpixel text needs an opaque layer.
++  SetTextSubpixelRenderingEnabled(false);
++  SetProperty(views::kMarginsKey, gfx::Insets::VH(0, 4));
++  UpdateLabel();
++}
++
++WrenSpacesButton::~WrenSpacesButton() = default;
++
++void WrenSpacesButton::UpdateLabel() {
++  const std::u16string title = TitleOf(browser_);
++  const std::u16string badge = Badge(title);
++  // Like Vivaldi's button: the current space, and a caret for the menu.
++  SetText((badge.empty() ? u"Spaces" : badge) + u" ▾");
++  SetTooltipText(title.empty() ? u"Spaces"
++                               : u"Space: " + SplitWrenSpaceTitle(title).first);
++  PreferredSizeChanged();
++}
++
++void WrenSpacesButton::ShowMenu() {
++  menu_spaces_.clear();
++  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  int index = 0;
++  for (BrowserWindowInterface* space :
++       WrenWorkspaceSwitcher::GetWorkspaces(browser_)) {
++    const std::u16string title = TitleOf(space);
++    const auto [name, icon] = SplitWrenSpaceTitle(title);
++    std::u16string label = name.empty() ? u"This window" : name;
++    if (!icon.empty()) {
++      label = icon + u"  " + label;
++    }
++    menu_model_->AddCheckItem(kFirstSpace + index, label);
++    const int tabs = space->GetTabStripModel()->count();
++    menu_model_->SetMinorText(
++        menu_model_->GetItemCount() - 1,
++        base::NumberToString16(tabs) + (tabs == 1 ? u" tab" : u" tabs"));
++    menu_spaces_.push_back(space);
++    ++index;
++  }
++  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  menu_model_->AddItem(kNewSpace, u"New space…");
++  if (!TitleOf(browser_).empty()) {
++    menu_model_->AddItem(kEditSpace, u"Edit space…");
++  }
++  menu_runner_ = std::make_unique<views::MenuRunner>(
++      menu_model_.get(), views::MenuRunner::HAS_MNEMONICS);
++  menu_runner_->RunMenuAt(GetWidget(), nullptr, GetAnchorBoundsInScreen(),
++                          views::MenuAnchorPosition::kTopLeft,
++                          ui::mojom::MenuSourceType::kMouse);
++}
++
++bool WrenSpacesButton::IsCommandIdChecked(int command_id) const {
++  const int index = command_id - kFirstSpace;
++  return index >= 0 && index < static_cast<int>(menu_spaces_.size()) &&
++         menu_spaces_[index] == browser_;
++}
++
++void WrenSpacesButton::ExecuteCommand(int command_id, int event_flags) {
++  if (command_id == kNewSpace) {
++    ShowWrenSpaceDialog(
++        this, /*editing=*/false, std::u16string(), std::u16string(),
++        base::BindOnce(
++            [](base::WeakPtr<WrenSpacesButton> self, std::u16string name,
++               std::u16string icon) {
++              if (self) {
++                WrenWorkspaceSwitcher::CreateWorkspaceFrom(
++                    self->browser_,
++                    base::UTF16ToUTF8(MakeWrenSpaceTitle(name, icon)));
++              }
++            },
++            weak_factory_.GetWeakPtr()));
++    return;
++  }
++  if (command_id == kEditSpace) {
++    const auto [name, icon] = SplitWrenSpaceTitle(TitleOf(browser_));
++    ShowWrenSpaceDialog(
++        this, /*editing=*/true, name, icon,
++        base::BindOnce(
++            [](base::WeakPtr<WrenSpacesButton> self, std::u16string name,
++               std::u16string icon) {
++              if (!self) {
++                return;
++              }
++              WindowMetadataController::From(self->browser_)
++                  ->SetWindowUserTitle(
++                      base::UTF16ToUTF8(MakeWrenSpaceTitle(name, icon)));
++              self->UpdateLabel();
++            },
++            weak_factory_.GetWeakPtr()));
++    return;
++  }
++  const int index = command_id - kFirstSpace;
++  if (index >= 0 && index < static_cast<int>(menu_spaces_.size())) {
++    WrenWorkspaceSwitcher::SwitchWorkspace(browser_, menu_spaces_[index]);
++  }
++}
++
++void WrenSpacesButton::AddedToWidget() {
++  widget_observation_.Observe(GetWidget());
++  UpdateLabel();
++}
++
++void WrenSpacesButton::RemovedFromWidget() {
++  widget_observation_.Reset();
++}
++
++void WrenSpacesButton::OnWidgetActivationChanged(views::Widget* widget,
++                                                 bool active) {
++  if (active) {
++    UpdateLabel();  // Renamed, or became a space, from elsewhere.
++  }
++}
++
++BEGIN_METADATA(WrenSpacesButton)
++END_METADATA
+--- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
+@@ -16,6 +16,7 @@
+     "vertical_tab_strip_segmented_control.h",
+     "vertical_tab_strip_top_container.h",
+     "wren_space_dialog.h",
++    "wren_spaces_button.h",
+     "wren_workspace_switcher.h",
+   ]
+ 
+@@ -49,6 +50,7 @@
+     "vertical_tab_strip_segmented_control.cc",
+     "vertical_tab_strip_top_container.cc",
+     "wren_space_dialog.cc",
++    "wren_spaces_button.cc",
+     "wren_workspace_switcher.cc",
+   ]
+ 
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h
+@@ -61,6 +61,10 @@
+   // Switches to the next (`delta` 1) or previous (-1) workspace.
+   static void CycleWorkspace(BrowserWindowInterface* from, int delta);
+ 
++  // Creates a workspace named `title` from `from`'s window and switches to it.
++  static void CreateWorkspaceFrom(BrowserWindowInterface* from,
++                                  const std::string& title);
++
+   // Switches to the workspace at `index` (0-based), if there is one.
+   static void SwitchToWorkspaceAt(BrowserWindowInterface* from, int index);
+ 
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
+@@ -430,6 +430,12 @@
+ }
+ 
+ void WrenWorkspaceSwitcher::CreateWorkspace(const std::string& name) {
++  CreateWorkspaceFrom(browser_, name);
++}
++
++// static
++void WrenWorkspaceSwitcher::CreateWorkspaceFrom(BrowserWindowInterface* browser_,
++                                                const std::string& name) {
+   // The window already on screen becomes the first space, as in Zen.
+   WindowMetadataController* current = WindowMetadataController::From(browser_);
+   if (current->user_title().empty()) {
+--- a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
+ 
++#include "chrome/browser/ui/views/tabs/vertical/wren_spaces_button.h"
++
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -215,6 +217,12 @@
+ 
+   BrowserWindowInterface* const browser = browser_view->browser();
+ 
++  // Wren: spaces button at the start of the tab row, as in Vivaldi.
++  if (browser &&
++      browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    AddChildView(std::make_unique<WrenSpacesButton>(browser));
++  }
++
+   // Add and configure the TabStripActionContainer.
+   std::unique_ptr<TabStripActionContainer> tab_strip_action_container;
+   if (browser &&
+@@ -338,6 +346,12 @@
+ 
+ views::View::Views HorizontalTabStripRegionViewOld::GetChildrenInZOrder() {
+   views::View::Views children;
++  // Wren: the spaces button, first so it paints under nothing else.
++  for (views::View* child : this->children()) {
++    if (views::IsViewClass<WrenSpacesButton>(child)) {
++      children.emplace_back(child);
++    }
++  }
+ 
+   if (tab_strip_) {
+     children.emplace_back(tab_strip_.get());
+@@ -768,6 +782,12 @@
+       ->SetOrientation(views::LayoutOrientation::kHorizontal);
+ 
+   BrowserWindowInterface* const browser = browser_view->browser();
++
++  // Wren: spaces button at the start of the tab row, as in Vivaldi.
++  if (browser &&
++      browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    AddChildView(std::make_unique<WrenSpacesButton>(browser));
++  }
+ 
+   std::unique_ptr<TabStripActionContainer> tab_strip_action_container;
+   if (browser &&
+@@ -851,6 +871,12 @@
+ 
+ views::View::Views HorizontalTabStripRegionViewNew::GetChildrenInZOrder() {
+   views::View::Views children;
++  // Wren: the spaces button, first so it paints under nothing else.
++  for (views::View* child : this->children()) {
++    if (views::IsViewClass<WrenSpacesButton>(child)) {
++      children.emplace_back(child);
++    }
++  }
+   if (tab_strip_view()) {
+     children.emplace_back(tab_strip_view());
+   }

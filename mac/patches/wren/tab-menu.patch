@@ -1,0 +1,1571 @@
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -12644,13 +12644,13 @@
+         </message>
+         <message name="IDS_TAB_CXMENU_ADD_TAB_TO_GROUP" desc="The label of the tab context menu submenu for adding one or more tabs to either a new group or an existing tab group. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
+           {NUM_TABS, plural,
+-          =1 {Add tab to group}
+-          other {Add tabs to group}}
++          =1 {Add tab to stack}
++          other {Add tabs to stack}}
+         </message>
+         <message name="IDS_TAB_CXMENU_ADD_TAB_TO_NEW_GROUP" desc="The label of the tab context menu item for creating a new tab group and adding one or more tabs to it. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
+           {NUM_TABS, plural,
+-          =1 {Add tab to new group}
+-          other {Add tabs to new group}}
++          =1 {Add tab to new stack}
++          other {Add tabs to new stack}}
+         </message>
+         <message name="IDS_TAB_CXMENU_ADD_TAB_TO_NEW_SPLIT" desc="The label of the tab context menu submenu for creating a split view between the selected tab and the active tab.">
+           Add tab to new split view
+@@ -12665,10 +12665,10 @@
+           Move tab into split view
+         </message>
+         <message name="IDS_TAB_CXMENU_SUBMENU_NEW_GROUP" desc="The label of the tab context menu sub-menu item for adding one more tabs to a new group.">
+-          New group
++          New stack
+         </message>
+         <message name="IDS_TAB_CXMENU_REMOVE_TAB_FROM_GROUP" desc="The label of the tab context menu item for removing one or more tabs from the groups that contain them.">
+-          Remove from group
++          Remove from stack
+         </message>
+         <message name="IDS_TAB_CXMENU_FOCUS_TAB_GROUP" desc="The label of the tab context menu item for focusing the tab group containing the tab.">
+           Focus on group
+@@ -12810,13 +12810,13 @@
+         </message>
+         <message name="IDS_TAB_CXMENU_ADD_TAB_TO_GROUP" desc="In Title Case: The label of the tab context menu submenu for adding one or more tabs to either a new group or an existing tab group. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
+           {NUM_TABS, plural,
+-          =1 {Add Tab to Group}
+-          other {Add Tabs to Group}}
++          =1 {Add Tab to Stack}
++          other {Add Tabs to Stack}}
+         </message>
+         <message name="IDS_TAB_CXMENU_ADD_TAB_TO_NEW_GROUP" desc="In Title Case: The label of the tab context menu item for creating a new tab group and adding one or more tabs to it. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
+           {NUM_TABS, plural,
+-          =1 {Add Tab to New Group}
+-          other {Add Tabs to New Group}}
++          =1 {Add Tab to New Stack}
++          other {Add Tabs to New Stack}}
+         </message>
+         <message name="IDS_TAB_CXMENU_ADD_TAB_TO_NEW_SPLIT" desc="In Title Case: The label of the tab context menu submenu for creating a split view between the selected tab and the active tab.">
+           Add Tab to New Split View
+@@ -12831,10 +12831,10 @@
+           Move Tab into Split View
+         </message>
+         <message name="IDS_TAB_CXMENU_SUBMENU_NEW_GROUP" desc="In Title Case: The label of the tab context menu sub-menu item for adding one more tabs to a new group.">
+-          New Group
++          New Stack
+         </message>
+         <message name="IDS_TAB_CXMENU_REMOVE_TAB_FROM_GROUP" desc="In Title Case: The label of the tab context menu item for removing one or more tabs from the groups that contain them.">
+-          Remove From Group
++          Remove From Stack
+         </message>
+         <message name="IDS_TAB_CXMENU_FOCUS_TAB_GROUP" desc="In Title Case: The label of the tab context menu item for focusing the tab group containing the tab.">
+           Focus on Group
+--- /dev/null
++++ b/chrome/browser/ui/tabs/wren_tab_commands.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_TABS_WREN_TAB_COMMANDS_H_
++#define CHROME_BROWSER_UI_TABS_WREN_TAB_COMMANDS_H_
++
++#include <string>
++
++namespace content {
++class WebContents;
++}
++
++// Wren's own tab context menu commands, Vivaldi-style. They sit in a range of
++// their own, apart from TabStripModel::ContextMenuCommand and extension
++// commands, and run in wren_tab_actions.cc.
++namespace wren_tab_commands {
++
++inline constexpr int kStackSelected = 52000;    // "Stack N tabs"
++inline constexpr int kStackBySite = 52001;      // "Stack tabs by site"
++inline constexpr int kRenameStack = 52002;      // "Rename stack…"
++inline constexpr int kUnstack = 52003;          // "Unstack"
++inline constexpr int kHibernateStack = 52004;   // "Hibernate stack"
++inline constexpr int kRenameTab = 52005;        // "Rename tab…"
++inline constexpr int kHibernateTabs = 52006;    // "Hibernate tab(s)"
++inline constexpr int kHibernateBackground = 52007;
++
++inline bool IsWrenCommand(int command_id) {
++  return command_id >= kStackSelected && command_id <= kHibernateBackground;
++}
++
++}  // namespace wren_tab_commands
++
++// A tab's own name, set with "Rename tab…", shown in place of the page title.
++// Empty clears it. Defined in tab_ui_helper.cc.
++void SetWrenCustomTabTitle(content::WebContents* contents,
++                           const std::u16string& title);
++std::u16string GetWrenCustomTabTitle(const content::WebContents* contents);
++
++#endif  // CHROME_BROWSER_UI_TABS_WREN_TAB_COMMANDS_H_
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -14,6 +14,7 @@
+ #include "base/functional/bind.h"
+ #include "base/i18n/rtl.h"
+ #include "base/metrics/user_metrics.h"
++#include "base/strings/string_number_conversions.h"
+ #include "build/build_config.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+@@ -38,6 +39,7 @@
+ #include "chrome/browser/ui/tabs/glic_tab_sub_menu_model.h"
+ #include "chrome/browser/ui/tabs/helium_pins_util.h"
+ #include "chrome/browser/ui/tabs/split_tab_menu_model.h"
++#include "chrome/browser/ui/tabs/wren_tab_commands.h"
+ #include "chrome/browser/ui/tabs/split_tab_mute_menu_model.h"
+ #include "chrome/browser/ui/tabs/split_tab_swap_menu_model.h"
+ #include "chrome/browser/ui/tabs/split_view_layout_menu_model.h"
+@@ -501,6 +503,37 @@
+     }
+   }
+ 
++  // Wren: Vivaldi-style stack, rename and hibernate items.
++  {
++    const bool stack_submenu_shown =
++        GetIndexOfCommandId(TabStripModel::CommandAddToExistingGroup)
++            .has_value();
++    if (num_tabs > 1 && stack_submenu_shown) {
++      AddItem(wren_tab_commands::kStackSelected,
++              u"Stack " + base::NumberToString16(num_tabs) + u" tabs");
++    }
++    AddItem(wren_tab_commands::kStackBySite, u"Stack tabs by site");
++    const std::optional<tab_groups::TabGroupId> wren_group =
++        tab_strip_->GetTabGroupForTab(index);
++    if (wren_group.has_value() &&
++        !tab_strip_->IsEphemeralTabGroup(wren_group.value())) {
++      AddItem(wren_tab_commands::kRenameStack, u"Rename stack\u2026");
++      AddItem(wren_tab_commands::kUnstack, u"Unstack");
++      AddItem(wren_tab_commands::kHibernateStack, u"Hibernate stack");
++    }
++    AddSeparator(ui::NORMAL_SEPARATOR);
++    if (num_tabs == 1) {
++      AddItem(wren_tab_commands::kRenameTab, u"Rename tab\u2026");
++    }
++    AddItem(wren_tab_commands::kHibernateTabs,
++            num_tabs == 1 ? std::u16string(u"Hibernate tab")
++                          : u"Hibernate " + base::NumberToString16(num_tabs) +
++                                u" tabs");
++    AddItem(wren_tab_commands::kHibernateBackground,
++            u"Hibernate background tabs");
++    AddSeparator(ui::NORMAL_SEPARATOR);
++  }
++
+   if (ExistingWindowSubMenuModel::ShouldShowSubmenu(tab_strip_->profile())) {
+     // Create submenu with existing windows
+     add_to_existing_window_submenu_ = ExistingWindowSubMenuModel::Create(
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -25,6 +25,7 @@
+ #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_web_contents_listener.h"
+ #include "chrome/browser/ui/tabs/split_tab_metrics.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/wren_tab_commands.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/browser/ui/web_applications/web_app_browser_controller.h"
+ #include "chrome/common/pref_names.h"
+@@ -100,8 +101,33 @@
+       tab_interface);
+   return app_controller->ShouldShowAppIconOnTab(index);
+ }
++// Wren: a tab's own name from "Rename tab…", kept on its WebContents.
++class WrenCustomTitle : public base::SupportsUserData::Data {
++ public:
++  explicit WrenCustomTitle(std::u16string title) : title(std::move(title)) {}
++  std::u16string title;
++};
++
++const char kWrenCustomTitleKey[] = "wren_custom_tab_title";
++
+ }  // namespace
+ 
++void SetWrenCustomTabTitle(content::WebContents* contents,
++                           const std::u16string& title) {
++  if (title.empty()) {
++    contents->RemoveUserData(kWrenCustomTitleKey);
++  } else {
++    contents->SetUserData(kWrenCustomTitleKey,
++                          std::make_unique<WrenCustomTitle>(title));
++  }
++}
++
++std::u16string GetWrenCustomTabTitle(const content::WebContents* contents) {
++  const auto* data = static_cast<const WrenCustomTitle*>(
++      contents->GetUserData(kWrenCustomTitleKey));
++  return data ? data->title : std::u16string();
++}
++
+ DEFINE_USER_DATA(TabUIHelper);
+ 
+ TabUIHelper::TabUIHelper(tabs::TabInterface& tab_interface)
+@@ -149,6 +175,11 @@
+     }
+   }
+ 
++  std::u16string wren_title = GetWrenCustomTabTitle(web_contents());
++  if (!wren_title.empty()) {
++    return wren_title;
++  }
++
+   const std::u16string& contents_title = web_contents()->GetTitle();
+   if (!contents_title.empty()) {
+     return contents_title;
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -228,7 +228,10 @@
+   }
+ 
+   source_set("tab_ui_helper") {
+-    public = [ "tab_ui_helper.h" ]
++    public = [
++      "tab_ui_helper.h",
++      "tabs/wren_tab_commands.h",
++    ]
+     sources = [ "tab_ui_helper.cc" ]
+     public_deps = [
+       "//base",
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/tab/wren_tab_actions.h
+@@ -0,0 +1,16 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_TAB_WREN_TAB_ACTIONS_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_TAB_WREN_TAB_ACTIONS_H_
++
++namespace tabs {
++class TabInterface;
++}
++
++// Runs one of Wren's tab context menu commands (wren_tab_commands.h) for the
++// tab the menu was opened on, and its selection.
++void WrenExecuteTabCommand(tabs::TabInterface* tab, int command_id);
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_TAB_WREN_TAB_ACTIONS_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/tab/wren_tab_actions.cc
+@@ -0,0 +1,267 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/tabs/tab/wren_tab_actions.h"
++
++#include <algorithm>
++#include <map>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
++#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/dialogs/browser_dialogs.h"
++#include "chrome/browser/ui/tabs/tab_group_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/wren_tab_commands.h"
++#include "components/tab_groups/tab_group_visual_data.h"
++#include "components/tabs/public/tab_group.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/invalidate_type.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/interaction/element_identifier.h"
++#include "ui/base/models/dialog_model.h"
++#include "url/gurl.h"
++
++namespace {
++
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kWrenRenameField);
++
++// The tabs a command applies to: the selection, if the menu's tab is in it,
++// else just that tab.
++std::vector<content::WebContents*> TargetContents(TabStripModel* model,
++                                                  int index) {
++  std::vector<content::WebContents*> targets;
++  if (model->IsTabSelected(index)) {
++    for (int selected :
++         model->selection_model().GetListSelectionModel().selected_indices()) {
++      targets.push_back(model->GetWebContentsAt(selected));
++    }
++  } else {
++    targets.push_back(model->GetWebContentsAt(index));
++  }
++  return targets;
++}
++
++std::vector<int> SortedIndices(TabStripModel* model,
++                               const std::vector<content::WebContents*>& list) {
++  std::vector<int> indices;
++  for (content::WebContents* contents : list) {
++    const int i = model->GetIndexOfWebContents(contents);
++    if (i != TabStripModel::kNoTab && !model->IsTabPinned(i)) {
++      indices.push_back(i);
++    }
++  }
++  std::sort(indices.begin(), indices.end());
++  return indices;
++}
++
++// Sends hidden tabs to sleep; they reload when clicked. The tab on screen
++// stays awake.
++void Hibernate(TabStripModel* model,
++               const std::vector<content::WebContents*>& list) {
++  content::WebContents* active = model->GetActiveWebContents();
++  for (content::WebContents* contents : list) {
++    if (contents == active) {
++      continue;
++    }
++    if (auto* lifecycle =
++            resource_coordinator::TabLifecycleUnitExternal::FromWebContents(
++                contents)) {
++      lifecycle->DiscardTab(mojom::LifecycleUnitDiscardReason::EXTERNAL);
++    }
++  }
++}
++
++// A small "Rename" dialog over the browser window.
++void ShowRenameDialog(BrowserWindowInterface* browser,
++                      const std::u16string& title,
++                      const std::u16string& current,
++                      base::OnceCallback<void(std::u16string)> done) {
++  auto model_holder = std::make_shared<ui::DialogModel*>(nullptr);
++  std::unique_ptr<ui::DialogModel> model =
++      ui::DialogModel::Builder()
++          .SetTitle(title)
++          .AddTextfield(kWrenRenameField, u"", current,
++                        ui::DialogModelTextfield::Params().SetAccessibleName(
++                            title))
++          .SetInitiallyFocusedField(kWrenRenameField)
++          .AddOkButton(
++              base::BindOnce(
++                  [](std::shared_ptr<ui::DialogModel*> holder,
++                     base::OnceCallback<void(std::u16string)> on_done) {
++                    if (*holder) {
++                      std::move(on_done).Run(std::u16string(
++                          base::TrimWhitespace((*holder)
++                                                   ->GetTextfieldByUniqueId(
++                                                       kWrenRenameField)
++                                                   ->text(),
++                                               base::TRIM_ALL)));
++                    }
++                  },
++                  model_holder, std::move(done)),
++              ui::DialogModel::Button::Params().SetLabel(u"Rename"))
++          .AddCancelButton(base::DoNothing())
++          .Build();
++  *model_holder = model.get();
++  chrome::ShowBrowserModal(browser, std::move(model));
++}
++
++}  // namespace
++
++void WrenExecuteTabCommand(tabs::TabInterface* tab, int command_id) {
++  BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
++  if (!browser) {
++    return;
++  }
++  TabStripModel* model = browser->GetTabStripModel();
++  const int index = model->GetIndexOfTab(tab);
++  if (index == TabStripModel::kNoTab) {
++    return;
++  }
++  const std::vector<content::WebContents*> targets =
++      TargetContents(model, index);
++  const std::optional<tab_groups::TabGroupId> group =
++      model->GetTabGroupForTab(index);
++
++  switch (command_id) {
++    case wren_tab_commands::kStackSelected: {
++      const std::vector<int> indices = SortedIndices(model, targets);
++      if (indices.size() > 1) {
++        model->AddToNewGroup(indices);
++      }
++      return;
++    }
++
++    case wren_tab_commands::kStackBySite: {
++      // Ungrouped, unpinned tabs, by site; a site with two or more becomes a
++      // stack named after it.
++      std::map<std::string, std::vector<content::WebContents*>> by_site;
++      for (int i = 0; i < model->count(); ++i) {
++        if (model->IsTabPinned(i) || model->GetTabGroupForTab(i)) {
++          continue;
++        }
++        content::WebContents* contents = model->GetWebContentsAt(i);
++        std::string host(contents->GetLastCommittedURL().host());
++        if (base::StartsWith(host, "www.")) {
++          host = host.substr(4);
++        }
++        if (!host.empty()) {
++          by_site[host].push_back(contents);
++        }
++      }
++      for (const auto& [host, list] : by_site) {
++        const std::vector<int> indices = SortedIndices(model, list);
++        if (indices.size() < 2) {
++          continue;
++        }
++        const tab_groups::TabGroupId new_group = model->AddToNewGroup(indices);
++        const tab_groups::TabGroupVisualData* visuals =
++            model->group_model()->GetTabGroup(new_group)->visual_data();
++        model->ChangeTabGroupVisuals(
++            new_group, tab_groups::TabGroupVisualData(
++                           base::UTF8ToUTF16(host), visuals->color()));
++      }
++      return;
++    }
++
++    case wren_tab_commands::kRenameStack: {
++      if (!group) {
++        return;
++      }
++      const tab_groups::TabGroupVisualData* visuals =
++          model->group_model()->GetTabGroup(*group)->visual_data();
++      ShowRenameDialog(
++          browser, u"Rename stack", visuals->title(),
++          base::BindOnce(
++              [](base::WeakPtr<BrowserWindowInterface> weak_browser,
++                 tab_groups::TabGroupId id, std::u16string name) {
++                if (!weak_browser) {
++                  return;
++                }
++                TabStripModel* strip = weak_browser->GetTabStripModel();
++                TabGroup* stack = strip->group_model()->GetTabGroup(id);
++                if (!stack) {
++                  return;
++                }
++                strip->ChangeTabGroupVisuals(
++                    id, tab_groups::TabGroupVisualData(
++                            name, stack->visual_data()->color(),
++                            stack->visual_data()->is_collapsed()));
++              },
++              browser->GetWeakPtr(), *group));
++      return;
++    }
++
++    case wren_tab_commands::kUnstack: {
++      if (!group) {
++        return;
++      }
++      const gfx::Range range =
++          model->group_model()->GetTabGroup(*group)->ListTabs();
++      std::vector<int> indices;
++      for (uint32_t i = range.start(); i < range.end(); ++i) {
++        indices.push_back(static_cast<int>(i));
++      }
++      model->RemoveFromGroup(indices);
++      return;
++    }
++
++    case wren_tab_commands::kHibernateStack: {
++      if (!group) {
++        return;
++      }
++      const gfx::Range range =
++          model->group_model()->GetTabGroup(*group)->ListTabs();
++      std::vector<content::WebContents*> list;
++      for (uint32_t i = range.start(); i < range.end(); ++i) {
++        list.push_back(model->GetWebContentsAt(static_cast<int>(i)));
++      }
++      Hibernate(model, list);
++      return;
++    }
++
++    case wren_tab_commands::kRenameTab: {
++      content::WebContents* contents = tab->GetContents();
++      std::u16string current = GetWrenCustomTabTitle(contents);
++      if (current.empty()) {
++        current = contents->GetTitle();
++      }
++      ShowRenameDialog(
++          browser, u"Rename tab", current,
++          base::BindOnce(
++              [](base::WeakPtr<content::WebContents> weak_contents,
++                 std::u16string name) {
++                if (!weak_contents) {
++                  return;
++                }
++                // An empty name goes back to the page's own title.
++                SetWrenCustomTabTitle(weak_contents.get(), name);
++                weak_contents->NotifyNavigationStateChanged(
++                    content::INVALIDATE_TYPE_TITLE);
++              },
++              contents->GetWeakPtr()));
++      return;
++    }
++
++    case wren_tab_commands::kHibernateTabs:
++      Hibernate(model, targets);
++      return;
++
++    case wren_tab_commands::kHibernateBackground: {
++      std::vector<content::WebContents*> list;
++      for (int i = 0; i < model->count(); ++i) {
++        list.push_back(model->GetWebContentsAt(i));
++      }
++      Hibernate(model, list);
++      return;
++    }
++  }
++}
+--- a/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc
+@@ -6,6 +6,8 @@
+ 
+ #include "chrome/browser/ui/tabs/tab_menu_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/wren_tab_commands.h"
++#include "chrome/browser/ui/views/tabs/tab/wren_tab_actions.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+@@ -53,6 +55,9 @@
+ }
+ 
+ bool TabContextMenuController::IsCommandIdChecked(int command_id) const {
++  if (wren_tab_commands::IsWrenCommand(command_id)) {
++    return false;
++  }
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   if (extensions::ContextMenuMatcher::IsExtensionsCustomCommandId(command_id)) {
+     if (tab_menu_model_ && tab_menu_model_->extension_items()) {
+@@ -66,6 +71,9 @@
+ }
+ 
+ bool TabContextMenuController::IsCommandIdEnabled(int command_id) const {
++  if (wren_tab_commands::IsWrenCommand(command_id)) {
++    return tab_handle_.Get() != nullptr;
++  }
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   if (extensions::ContextMenuMatcher::IsExtensionsCustomCommandId(command_id)) {
+     if (tab_menu_model_ && tab_menu_model_->extension_items()) {
+@@ -94,11 +102,20 @@
+ }
+ 
+ bool TabContextMenuController::IsCommandIdAlerted(int command_id) const {
++  if (wren_tab_commands::IsWrenCommand(command_id)) {
++    return false;
++  }
+   return delegate_->IsContextMenuCommandAlerted(
+       static_cast<TabStripModel::ContextMenuCommand>(command_id));
+ }
+ 
+ void TabContextMenuController::ExecuteCommand(int command_id, int event_flags) {
++  if (wren_tab_commands::IsWrenCommand(command_id)) {
++    if (auto* tab = tab_handle_.Get()) {
++      WrenExecuteTabCommand(tab, command_id);
++    }
++    return;
++  }
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   if (extensions::ContextMenuMatcher::IsExtensionsCustomCommandId(command_id)) {
+     if (tab_menu_model_ && tab_menu_model_->extension_items()) {
+@@ -124,5 +141,8 @@
+ bool TabContextMenuController::GetAcceleratorForCommandId(
+     int command_id,
+     ui::Accelerator* accelerator) const {
++  if (wren_tab_commands::IsWrenCommand(command_id)) {
++    return false;
++  }
+   return delegate_->GetContextMenuAccelerator(command_id, accelerator);
+ }
+--- a/chrome/browser/ui/views/tabs/tab/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/tab/BUILD.gn
+@@ -16,6 +16,7 @@
+     "tab_context_menu_controller.h",
+     "tab_icon.h",
+     "tab_title.h",
++    "wren_tab_actions.h",
+   ]
+ 
+   public_deps = [
+@@ -46,10 +47,15 @@
+     "tab_context_menu_controller.cc",
+     "tab_icon.cc",
+     "tab_title.cc",
++    "wren_tab_actions.cc",
+   ]
+ 
+   deps = [
+     ":tab",
++    "//chrome/browser/resource_coordinator:mojo_bindings",
++    "//chrome/browser/resource_coordinator",
++    "//chrome/browser/ui:tab_ui_helper",
++    "//chrome/browser/ui/dialogs",
+     "//chrome/app/vector_icons",
+     "//chrome/browser:browser_process",
+     "//chrome/browser:primitives",
+--- a/chrome/browser/ui/views/frame/wren_tab_stack_bar.h
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.h
+@@ -6,6 +6,7 @@
+ #define CHROME_BROWSER_UI_VIEWS_FRAME_WREN_TAB_STACK_BAR_H_
+ 
+ #include <optional>
++#include <vector>
+ 
+ #include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
+@@ -29,7 +30,8 @@
+ // as a single chip (its tabs are laid out at zero width; see
+ // TabStrip::IsGroupStacked), and when the active tab is in a group this bar
+ // appears under the tab row with that group's tabs. Clicking a tab here
+-// switches to it; middle-click closes it.
++// switches to it; middle-click closes it. The + at the end opens a new tab in
++// the stack.
+ //
+ // Stacks are on when the "wren.tabs.stacks" setting is on and the window uses
+ // the Classic layout, the one with a horizontal tab row above the toolbar.
+@@ -63,16 +65,24 @@
+   void OnThemeChanged() override;
+   gfx::Size CalculatePreferredSize(
+       const views::SizeBounds& available_size) const override;
++  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+ 
+  private:
+   void Rebuild();
++  // Gives every tab in the row the same width, like the tab row above:
++  // a full tab's width when there is room, sharing the row when there isn't.
++  void UpdateButtonWidths();
+   void OnTabButtonPressed(tabs::TabHandle tab, const ui::Event& event);
++  // The + at the end of the row: a new tab inside the stack.
++  void OnNewTabPressed();
++  void AddTabToStack();
+   // Runs after the click has finished, since activating or closing a tab
+   // rebuilds this bar and deletes the button that was clicked.
+   void ActivateOrClose(tabs::TabHandle tab, bool close);
+ 
+   raw_ptr<BrowserWindowInterface> browser_;
+   std::optional<tab_groups::TabGroupId> shown_group_;
++  std::vector<raw_ptr<views::View>> tab_buttons_;
+   PrefChangeRegistrar pref_change_registrar_;
+   base::CallbackListSubscription layout_subscription_;
+   base::WeakPtrFactory<WrenTabStackBar> weak_factory_{this};
+--- a/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
+@@ -4,12 +4,15 @@
+ 
+ #include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
+ 
++#include <algorithm>
+ #include <memory>
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
+ #include "base/task/sequenced_task_runner.h"
++#include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/helium/helium_layout_state_controller.h"
+@@ -17,7 +20,9 @@
+ #include "chrome/browser/ui/tabs/tab_enums.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/tab_style.h"
+ #include "components/prefs/pref_service.h"
++#include "url/gurl.h"
+ #include "components/tabs/public/tab_group.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/models/image_model.h"
+@@ -26,6 +31,7 @@
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/views/background.h"
++#include "ui/views/border.h"
+ #include "ui/views/layout/wren_corner_cap.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/layout/box_layout.h"
+@@ -33,18 +39,22 @@
+ 
+ namespace {
+ 
+-constexpr int kBarHeight = 32;
+-constexpr int kButtonHeight = 26;
+-constexpr int kButtonMaxWidth = 220;
+-constexpr int kButtonMinWidth = 72;
++// Sized like the tab row above it: pills as tall as tabs, a small gap
++// between them, and the row inset from the window edge like the tabs.
++constexpr int kBarHeight = 36;
++constexpr int kButtonHeight = 30;
++constexpr int kButtonMaxWidth = 240;
++constexpr int kButtonMinWidth = 96;
+ constexpr int kButtonRadius = 8;
++constexpr int kAddButtonSize = 28;
+ 
+ }  // namespace
+ 
+ WrenTabStackBar::WrenTabStackBar(BrowserWindowInterface* browser)
+     : browser_(browser) {
+   auto layout = std::make_unique<views::BoxLayout>(
+-      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(3, 8), 4);
++      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(3, 10, 3, 10),
++      2);
+   layout->set_cross_axis_alignment(
+       views::BoxLayout::CrossAxisAlignment::kCenter);
+   SetLayoutManager(std::move(layout));
+@@ -124,8 +134,33 @@
+   return gfx::Size(0, ShouldShow() ? kBarHeight : 0);
+ }
+ 
++void WrenTabStackBar::OnBoundsChanged(const gfx::Rect& previous_bounds) {
++  if (previous_bounds.width() != width()) {
++    UpdateButtonWidths();
++  }
++}
++
++void WrenTabStackBar::UpdateButtonWidths() {
++  if (tab_buttons_.empty()) {
++    return;
++  }
++  const int count = static_cast<int>(tab_buttons_.size());
++  // Insets (10 each side), the + button and the 2px gaps between children.
++  const int room = width() - 20 - kAddButtonSize - 2 * count;
++  const int full = TabStyle::Get()->GetStandardWidth(/*is_split=*/false);
++  const int each =
++      width() > 0 ? std::clamp(room / count, kButtonMinWidth, full) : full;
++  for (views::View* button : tab_buttons_) {
++    auto* label_button = static_cast<views::LabelButton*>(button);
++    label_button->SetMinSize(gfx::Size(each, kButtonHeight));
++    label_button->SetMaxSize(gfx::Size(each, kButtonHeight));
++  }
++  InvalidateLayout();
++}
++
+ void WrenTabStackBar::Rebuild() {
+   const bool was_shown = ShouldShow();
++  tab_buttons_.clear();
+   RemoveAllChildViews();
+   shown_group_.reset();
+ 
+@@ -156,8 +191,8 @@
+       button->SetElideBehavior(gfx::ELIDE_TAIL);
+       button->SetMinSize(gfx::Size(kButtonMinWidth, kButtonHeight));
+       button->SetMaxSize(gfx::Size(kButtonMaxWidth, kButtonHeight));
+-      button->SetBorder(nullptr);
+-      button->SetImageLabelSpacing(6);
++      button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
++      button->SetImageLabelSpacing(8);
+       // Text in the tab colours, readable on the bar and on the active pill,
+       // set for every button state so nothing falls back to a dimmed default.
+       const bool is_active = static_cast<int>(i) == active;
+@@ -176,10 +211,28 @@
+           button->SetTextColor(state, text);
+         }
+       }
+-      AddChildView(std::move(button));
++      tab_buttons_.push_back(AddChildView(std::move(button)));
+     }
++
++    auto add = std::make_unique<views::LabelButton>(
++        base::BindRepeating(&WrenTabStackBar::OnNewTabPressed,
++                            base::Unretained(this)),
++        std::u16string());
++    add->SetImageModel(
++        views::Button::STATE_NORMAL,
++        ui::ImageModel::FromVectorIcon(
++            kAddIcon, kColorTabForegroundInactiveFrameActive, 16));
++    add->SetTooltipText(u"New tab in this stack");
++    add->SetAccessibleName(u"New tab in this stack");
++    add->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    add->SetTextSubpixelRenderingEnabled(false);
++    add->SetBorder(nullptr);
++    add->SetMinSize(gfx::Size(kAddButtonSize, kAddButtonSize));
++    add->SetMaxSize(gfx::Size(kAddButtonSize, kAddButtonSize));
++    AddChildView(std::move(add));
+   }
+ 
++  UpdateButtonWidths();
+   if (was_shown != ShouldShow()) {
+     PreferredSizeChanged();
+   } else {
+@@ -196,6 +249,26 @@
+                                 weak_factory_.GetWeakPtr(), tab, close));
+ }
+ 
++void WrenTabStackBar::OnNewTabPressed() {
++  // As with the tab buttons, the bar rebuilds when the tab opens.
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&WrenTabStackBar::AddTabToStack,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void WrenTabStackBar::AddTabToStack() {
++  if (!shown_group_) {
++    return;
++  }
++  TabStripModel* model = browser_->GetTabStripModel();
++  TabGroup* group = model->group_model()->GetTabGroup(*shown_group_);
++  if (!group) {
++    return;
++  }
++  chrome::AddTabAt(browser_, GURL(), static_cast<int>(group->ListTabs().end()),
++                   /*foreground=*/true, *shown_group_);
++}
++
+ void WrenTabStackBar::ActivateOrClose(tabs::TabHandle tab, bool close) {
+   tabs::TabInterface* tab_interface = tab.Get();
+   if (!tab_interface) {
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -3293,6 +3293,7 @@
+   ]
+   public_deps = [ ":top_container_view" ]
+   deps = [
++    "//chrome/app/vector_icons",
+     ":browser_frame_view",
+     ":browser_view_header",
+     ":browser_widget",
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -80,7 +80,9 @@
+ 
+   registry->RegisterBooleanPref(prefs::kHoverCardImagesEnabled, true);
+ 
+-  registry->RegisterBooleanPref(prefs::kHoverCardMemoryUsageEnabled, false);
++  // Wren: tab hover cards show the tab's memory use, as in Vivaldi.
++  registry->RegisterBooleanPref(prefs::kHoverCardMemoryUsageEnabled, true);
++  registry->RegisterBooleanPref("wren.hovercard.memory_usage_on", false);
+ 
+   registry->RegisterBooleanPref(
+       prefs::kHoverCardMemoryUsageDisableMigrationComplete, false);
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -44,13 +44,20 @@
+ }
+ 
+ void MigrateHoverCardMemoryPref(PrefService* local_prefs) {
++  // Wren: turn memory use on once, for profiles where Chromium had turned it
++  // off. After that it is the user's setting.
++  if (!local_prefs->GetBoolean("wren.hovercard.memory_usage_on")) {
++    local_prefs->SetBoolean(prefs::kHoverCardMemoryUsageEnabled, true);
++    local_prefs->SetBoolean("wren.hovercard.memory_usage_on", true);
++  }
+   if (!features::IsTabStripDeclutterEnabled() ||
+       local_prefs->GetBoolean(
+           prefs::kHoverCardMemoryUsageDisableMigrationComplete)) {
+     return;
+   }
+ 
+-  local_prefs->SetBoolean(prefs::kHoverCardMemoryUsageEnabled, false);
++  // Wren keeps memory use on in hover cards, so this only marks the
++  // migration done.
+   local_prefs->SetBoolean(prefs::kHoverCardMemoryUsageDisableMigrationComplete,
+                           true);
+ }
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/wren_stack_hover_card.h
+@@ -0,0 +1,44 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_WREN_STACK_HOVER_CARD_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_WREN_STACK_HOVER_CARD_H_
++
++#include "components/tab_groups/tab_group_id.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class View;
++}
++
++// Wren tab stacks: hovering a stack's tab in the Classic tab row opens a
++// card under it listing the stack's tabs, each with its title, site, memory
++// use and a preview, as in Vivaldi. Clicking a row switches to that tab.
++// One card at a time, for the whole browser process.
++namespace wren_stack_hover_card {
++
++// Opens the card for `group` under `anchor` after a short delay, or keeps the
++// one on show if it is already for `group`.
++void Show(views::View* anchor,
++          BrowserWindowInterface* browser,
++          const tab_groups::TabGroupId& group);
++
++// Closes the card after a short delay, unless the mouse moves onto it or back
++// onto the stack first.
++void HideSoon();
++
++// Closes the card now.
++void Hide();
++
++// Developer tool (see wren_debug_snapshot.cc): with --wren-debug-stack-card,
++// opens the card for a stack as soon as it is drawn, so it can be checked
++// without a mouse.
++void MaybeShowForDebug(views::View* anchor,
++                       BrowserWindowInterface* browser,
++                       const tab_groups::TabGroupId& group);
++
++}  // namespace wren_stack_hover_card
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_WREN_STACK_HOVER_CARD_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/wren_stack_hover_card.cc
+@@ -0,0 +1,386 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/tabs/wren_stack_hover_card.h"
++
++#include <algorithm>
++#include <memory>
++#include <optional>
++#include <utility>
++
++#include "base/callback_list.h"
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/performance_controls/tab_resource_usage_collector.h"
++#include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
++#include "chrome/browser/ui/tabs/tab_group_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/thumbnails/thumbnail_image.h"
++#include "chrome/browser/ui/thumbnails/thumbnail_tab_helper.h"
++#include "components/tabs/public/tab_group.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/base/text/bytes_formatting.h"
++#include "ui/color/color_id.h"
++#include "ui/events/event.h"
++#include "ui/gfx/font.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/views/background.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/image_view.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/layout/wren_corner_cap.h"
++#include "ui/views/view.h"
++#include "ui/views/view_tracker.h"
++#include "ui/views/widget/widget.h"
++
++namespace wren_stack_hover_card {
++namespace {
++
++constexpr int kCardWidth = 420;
++constexpr int kCardPadding = 6;
++constexpr int kRowPadding = 10;
++constexpr int kPreviewWidth = 144;
++constexpr int kPreviewHeight = 90;
++constexpr int kColumnGap = 12;
++constexpr int kTextWidth =
++    kCardWidth - 2 * kCardPadding - 2 * kRowPadding - kPreviewWidth -
++    kColumnGap;
++constexpr base::TimeDelta kShowDelay = base::Milliseconds(350);
++constexpr base::TimeDelta kHideDelay = base::Milliseconds(250);
++
++struct CardState {
++  std::unique_ptr<views::Widget> widget;
++  std::optional<tab_groups::TabGroupId> group;
++  std::optional<tab_groups::TabGroupId> pending_group;
++  views::ViewTracker anchor;
++  base::WeakPtr<BrowserWindowInterface> browser;
++  base::OneShotTimer show_timer;
++  base::OneShotTimer hide_timer;
++};
++
++CardState& State() {
++  static base::NoDestructor<CardState> state;
++  return *state;
++}
++
++void ActivateTab(base::WeakPtr<BrowserWindowInterface> browser,
++                 tabs::TabHandle handle) {
++  Hide();
++  tabs::TabInterface* tab = handle.Get();
++  if (!browser || !tab) {
++    return;
++  }
++  TabStripModel* model = browser->GetTabStripModel();
++  const int index = model->GetIndexOfTab(tab);
++  if (index != TabStripModel::kNoTab) {
++    model->ActivateTabAt(
++        index, TabStripUserGestureDetails(
++                   TabStripUserGestureDetails::GestureType::kMouse));
++  }
++}
++
++std::u16string MemoryText(tabs::TabInterface* tab) {
++  if (tab->GetContents()->WasDiscarded()) {
++    return u"Hibernated";
++  }
++  auto* usage = TabResourceUsageTabHelper::From(tab);
++  if (!usage || !usage->GetMemoryUsage().is_positive()) {
++    return u"Current RAM: …";
++  }
++  return u"Current RAM: " + ui::FormatBytes(usage->GetMemoryUsage());
++}
++
++// One tab in the card: icon, title, site and memory on the left, preview on
++// the right. Clicking it switches to the tab.
++class StackRow : public views::View {
++  METADATA_HEADER(StackRow, views::View)
++
++ public:
++  StackRow(BrowserWindowInterface* browser, tabs::TabInterface* tab,
++           bool is_active)
++      : browser_(browser->GetWeakPtr()),
++        tab_(tab->GetHandle()),
++        is_active_(is_active) {
++    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kHorizontal, gfx::Insets(kRowPadding),
++        kColumnGap));
++    layout->set_cross_axis_alignment(
++        views::BoxLayout::CrossAxisAlignment::kStart);
++
++    TabUIHelper* helper = TabUIHelper::From(tab);
++    content::WebContents* contents = tab->GetContents();
++
++    auto* text = AddChildView(std::make_unique<views::View>());
++    auto* text_layout = text->SetLayoutManager(std::make_unique<
++                                                   views::BoxLayout>(
++        views::BoxLayout::Orientation::kVertical, gfx::Insets(), 4));
++    text_layout->set_cross_axis_alignment(
++        views::BoxLayout::CrossAxisAlignment::kStart);
++    layout->SetFlexForView(text, 1);
++
++    auto* title_row = text->AddChildView(std::make_unique<views::View>());
++    auto* title_layout = title_row->SetLayoutManager(
++        std::make_unique<views::BoxLayout>(
++            views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8));
++    title_layout->set_cross_axis_alignment(
++        views::BoxLayout::CrossAxisAlignment::kStart);
++    auto* icon = title_row->AddChildView(std::make_unique<views::ImageView>());
++    if (helper) {
++      icon->SetImage(helper->GetFavicon());
++    }
++    icon->SetImageSize(gfx::Size(16, 16));
++    icon->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(2, 0, 0, 0)));
++
++    auto* title = title_row->AddChildView(std::make_unique<views::Label>(
++        helper ? helper->GetTitle() : contents->GetTitle()));
++    title->SetMultiLine(true);
++    title->SetMaxLines(2);
++    title->SetMaximumWidth(kTextWidth - 24);
++    title->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    title->SetFontList(title->font_list().DeriveWithWeight(
++        gfx::Font::Weight::SEMIBOLD));
++    title->SetSubpixelRenderingEnabled(false);
++    title->SetEnabledColor(ui::kColorLabelForeground);
++
++    auto* site = text->AddChildView(std::make_unique<views::Label>(
++        base::UTF8ToUTF16(contents->GetLastCommittedURL().host())));
++    site->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    site->SetSubpixelRenderingEnabled(false);
++    site->SetEnabledColor(ui::kColorLabelForegroundSecondary);
++    site->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, 24, 0, 0)));
++
++    memory_ = text->AddChildView(
++        std::make_unique<views::Label>(MemoryText(tab)));
++    memory_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    memory_->SetSubpixelRenderingEnabled(false);
++    memory_->SetEnabledColor(ui::kColorLabelForegroundSecondary);
++    memory_->SetBorder(
++        views::CreateEmptyBorder(gfx::Insets::TLBR(10, 24, 0, 0)));
++    if (auto* usage = TabResourceUsageTabHelper::From(tab)) {
++      memory_subscription_ = usage->AddResourceUsageChangeCallback(
++          base::BindRepeating(&StackRow::OnMemoryChanged,
++                              base::Unretained(this)));
++    }
++    if (!contents->WasDiscarded()) {
++      TabResourceUsageCollector::Get()->ImmediatelyRefreshMetrics(contents);
++    }
++
++    preview_ = AddChildView(std::make_unique<views::ImageView>());
++    preview_->SetPreferredSize(gfx::Size(kPreviewWidth, kPreviewHeight));
++    preview_->SetImageSize(gfx::Size(kPreviewWidth, kPreviewHeight));
++    preview_->SetBackground(views::CreateRoundedRectBackground(
++        kColorTabBackgroundInactiveFrameActive, views::WrenCapCornerRadius(6)));
++    if (auto* thumbnails = ThumbnailTabHelper::From(tab)) {
++      if (scoped_refptr<ThumbnailImage> thumbnail = thumbnails->thumbnail()) {
++        thumbnail_subscription_ = thumbnail->Subscribe();
++        thumbnail_subscription_->SetUncompressedImageCallback(
++            base::BindRepeating(&StackRow::OnPreview,
++                                weak_factory_.GetWeakPtr()));
++        thumbnail->RequestThumbnailImage();
++      }
++    }
++
++    UpdateBackground();
++  }
++
++  // views::View:
++  bool OnMousePressed(const ui::MouseEvent& event) override { return true; }
++  void OnMouseReleased(const ui::MouseEvent& event) override {
++    if (!HitTestPoint(event.location())) {
++      return;
++    }
++    // Switching tabs closes the card, which deletes this row, so it runs
++    // after the click has finished.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&ActivateTab, browser_, tab_));
++  }
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    hovered_ = true;
++    UpdateBackground();
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    hovered_ = false;
++    UpdateBackground();
++  }
++
++ private:
++  void UpdateBackground() {
++    if (hovered_ || is_active_) {
++      SetBackground(views::CreateRoundedRectBackground(
++          hovered_ ? ui::kColorMenuItemBackgroundHighlighted
++                   : kColorTabBackgroundInactiveHoverFrameActive,
++          views::WrenCapCornerRadius(8)));
++    } else {
++      SetBackground(nullptr);
++    }
++  }
++
++  void OnPreview(gfx::ImageSkia image) {
++    preview_->SetImage(ui::ImageModel::FromImageSkia(image));
++  }
++
++  void OnMemoryChanged(scoped_refptr<const TabResourceUsage> usage) {
++    if (tabs::TabInterface* tab = tab_.Get()) {
++      memory_->SetText(MemoryText(tab));
++    }
++  }
++
++  base::WeakPtr<BrowserWindowInterface> browser_;
++  tabs::TabHandle tab_;
++  const bool is_active_;
++  bool hovered_ = false;
++  raw_ptr<views::Label> memory_ = nullptr;
++  raw_ptr<views::ImageView> preview_ = nullptr;
++  std::unique_ptr<ThumbnailImage::Subscription> thumbnail_subscription_;
++  base::CallbackListSubscription memory_subscription_;
++  base::WeakPtrFactory<StackRow> weak_factory_{this};
++};
++
++BEGIN_METADATA(StackRow)
++END_METADATA
++
++// The card itself; keeps itself open while the mouse is over it.
++class StackCard : public views::View {
++  METADATA_HEADER(StackCard, views::View)
++
++ public:
++  StackCard(BrowserWindowInterface* browser,
++            const tab_groups::TabGroupId& group) {
++    SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kVertical, gfx::Insets(kCardPadding),
++        2));
++    SetBackground(views::CreateRoundedRectBackground(
++        ui::kColorBubbleBackground, views::WrenCapCornerRadius(10)));
++    SetBorder(views::CreateRoundedRectBorder(
++        1, views::WrenCapCornerRadius(10), ui::kColorBubbleBorder));
++    SetNotifyEnterExitOnChild(true);
++
++    TabStripModel* model = browser->GetTabStripModel();
++    TabGroup* tab_group = model->group_model()->GetTabGroup(group);
++    if (!tab_group) {
++      return;
++    }
++    const gfx::Range range = tab_group->ListTabs();
++    for (uint32_t i = range.start(); i < range.end(); ++i) {
++      AddChildView(std::make_unique<StackRow>(
++          browser, model->GetTabAtIndex(static_cast<int>(i)),
++          static_cast<int>(i) == model->active_index()));
++    }
++  }
++
++  // views::View:
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    State().hide_timer.Stop();
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override { HideSoon(); }
++};
++
++BEGIN_METADATA(StackCard)
++END_METADATA
++
++void Open() {
++  CardState& state = State();
++  views::View* anchor = state.anchor.view();
++  BrowserWindowInterface* browser = state.browser.get();
++  if (!anchor || !browser || !state.pending_group || !anchor->GetWidget()) {
++    return;
++  }
++  TabStripModel* model = browser->GetTabStripModel();
++  if (!model->group_model()->ContainsTabGroup(*state.pending_group)) {
++    return;
++  }
++
++  auto card = std::make_unique<StackCard>(browser, *state.pending_group);
++  const gfx::Size size(kCardWidth, card->GetPreferredSize().height());
++  const gfx::Rect anchor_bounds = anchor->GetBoundsInScreen();
++  const gfx::Rect window_bounds = anchor->GetWidget()->GetWindowBoundsInScreen();
++  int x = anchor_bounds.x();
++  if (x + size.width() > window_bounds.right() - 8) {
++    x = std::max(window_bounds.x() + 8, window_bounds.right() - 8 -
++                                            size.width());
++  }
++
++  views::Widget::InitParams params(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::TYPE_POPUP);
++  params.parent = anchor->GetWidget()->GetNativeView();
++  params.activatable = views::Widget::InitParams::Activatable::kNo;
++  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++  params.shadow_type = views::Widget::InitParams::ShadowType::kDrop;
++  params.bounds =
++      gfx::Rect(gfx::Point(x, anchor_bounds.bottom() + 4), size);
++  params.name = "WrenStackHoverCard";
++
++  state.widget = std::make_unique<views::Widget>(std::move(params));
++  state.widget->SetContentsView(std::move(card));
++  state.widget->ShowInactive();
++  state.group = state.pending_group;
++}
++
++}  // namespace
++
++void Show(views::View* anchor,
++          BrowserWindowInterface* browser,
++          const tab_groups::TabGroupId& group) {
++  CardState& state = State();
++  state.hide_timer.Stop();
++  if (state.widget && state.group == group) {
++    return;
++  }
++  Hide();
++  state.anchor.SetView(anchor);
++  state.browser = browser->GetWeakPtr();
++  state.pending_group = group;
++  state.show_timer.Start(FROM_HERE, kShowDelay, base::BindOnce(&Open));
++}
++
++void HideSoon() {
++  CardState& state = State();
++  state.show_timer.Stop();
++  if (!state.widget) {
++    return;
++  }
++  state.hide_timer.Start(FROM_HERE, kHideDelay, base::BindOnce(&Hide));
++}
++
++void Hide() {
++  CardState& state = State();
++  state.show_timer.Stop();
++  state.hide_timer.Stop();
++  state.group.reset();
++  // Deleting the widget from inside one of its own event handlers is not
++  // safe, so it goes on the next turn of the loop.
++  if (state.widget) {
++    state.widget->Hide();
++    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++        FROM_HERE, std::move(state.widget));
++  }
++}
++
++void MaybeShowForDebug(views::View* anchor,
++                       BrowserWindowInterface* browser,
++                       const tab_groups::TabGroupId& group) {
++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "wren-debug-stack-card") ||
++      State().widget) {
++    return;
++  }
++  Show(anchor, browser, group);
++}
++
++}  // namespace wren_stack_hover_card
+--- a/chrome/browser/ui/views/tabs/tab_group_header.cc
++++ b/chrome/browser/ui/views/tabs/tab_group_header.cc
+@@ -73,6 +73,7 @@
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/background.h"
+ #include "ui/views/layout/wren_corner_cap.h"
++#include "chrome/browser/ui/views/tabs/wren_stack_hover_card.h"
+ #include "ui/views/border.h"
+ #include "ui/views/controls/focus_ring.h"
+ #include "ui/views/controls/highlight_path_generator.h"
+@@ -333,6 +334,7 @@
+ 
+   tab_slot_controller_->UpdateHoverCard(
+       nullptr, TabSlotController::HoverCardUpdateType::kEvent);
++  wren_stack_hover_card::Hide();
+ 
+   // Allow a right click from touch to drag, which corresponds to a long click.
+   if (event.IsOnlyLeftMouseButton() ||
+@@ -381,9 +383,19 @@
+ 
+ void TabGroupHeader::OnMouseEntered(const ui::MouseEvent& event) {
+   MaybeUpdateHoverStatus(event);
++  // Wren: a stack lists its tabs on hover, as in Vivaldi.
++  if (wren_stacked_ && group().has_value() &&
++      tab_slot_controller_->GetBrowserWindowInterface()) {
++    wren_stack_hover_card::Show(
++        this, tab_slot_controller_->GetBrowserWindowInterface(),
++        group().value());
++  }
+ }
+ 
+ void TabGroupHeader::OnMouseExited(const ui::MouseEvent& event) {
++  if (wren_stacked_) {
++    wren_stack_hover_card::HideSoon();
++  }
+   is_title_chip_hovered_ = false;
+   if (unfocus_chip_->GetVisible() &&
+       GetMirroredXInView(event.x()) < title_chip_->x()) {
+@@ -889,6 +901,11 @@
+ }
+ 
+ void TabGroupHeader::CreateHeaderAsStack() {
++  if (group().has_value() && tab_slot_controller_->GetBrowserWindowInterface()) {
++    wren_stack_hover_card::MaybeShowForDebug(
++        this, tab_slot_controller_->GetBrowserWindowInterface(),
++        group().value());
++  }
+   BrowserWindowInterface* browser =
+       tab_slot_controller_->GetBrowserWindowInterface();
+   TabStripModel* model = browser ? browser->GetTabStripModel() : nullptr;
+--- a/chrome/browser/ui/views/tabs/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/BUILD.gn
+@@ -59,6 +59,7 @@
+     "tab_group_style_views.h",
+     "tab_group_underline.h",
+     "tab_group_views.h",
++    "wren_stack_hover_card.h",
+   ]
+ 
+   deps = [
+@@ -84,6 +85,7 @@
+     "tab_group_style_views.cc",
+     "tab_group_underline.cc",
+     "tab_group_views.cc",
++    "wren_stack_hover_card.cc",
+   ]
+ 
+   deps = [
+@@ -104,6 +106,8 @@
+     "//chrome/browser/ui/tabs:tab_group",
+     "//chrome/browser/ui/tabs:tab_strip",
+     "//chrome/browser/ui/tabs/saved_tab_groups",
++    "//chrome/browser/ui/performance_controls",
++    "//chrome/browser/ui/thumbnails",
+     "//chrome/browser/ui/views/tabs/common",
+     "//chrome/browser/ui/views/tabs/groups",
+     "//components/data_sharing/public",
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -5502,6 +5502,17 @@
+     }
+   }
+ 
++  // Wren: the tab stack bar sits between the tab row and the toolbar, where
++  // the frame would otherwise treat clicks as the title bar (a window drag
++  // on Mac). Its tabs and + button take clicks.
++  if (WrenTabStackBar* stack_bar = WrenTabStackBar::FindIn(top_container_);
++      stack_bar && stack_bar->GetVisible() && !stack_bar->bounds().IsEmpty()) {
++    gfx::Point test_point(point);
++    if (ConvertedHitTest(parent(), stack_bar, &test_point)) {
++      return HTCLIENT;
++    }
++  }
++
+   // The empty spaces in toolbar should allow mouse events to fall
+   // through to the caption area.
+   if (toolbar_) {
+--- a/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.cc
++++ b/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.cc
+@@ -10,7 +10,9 @@
+ #include "base/metrics/histogram_functions.h"
+ #include "base/types/pass_key.h"
+ #include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/tabs/public/tab_group.h"
+ #include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
+ #include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -105,12 +107,39 @@
+   const bool dragging_pinned = std::any_of(
+       drag_data_.tab_drag_data_.begin(), drag_data_.tab_drag_data_.end(),
+       [](const TabDragData& data) { return data.pinned; });
++  views::View* dragged_view =
++      drag_data_.source_view_drag_data()->attached_view;
+   if (drag_data_.group_header_drag_data_.has_value() || dragging_pinned ||
+-      !StacksEnabledFor(model)) {
++      !dragged_view || !dragged_view->parent() || !StacksEnabledFor(model)) {
+     ClearStackTarget();
+     return false;
+   }
+-  for (int i = 0; i < model->count(); ++i) {
++  views::View* context = base::to_address(attached_context_);
++  const gfx::Rect dragged_rect = views::View::ConvertRectToTarget(
++      dragged_view->parent(), context, dragged_view->bounds());
++
++  // A tab or stack is a drop target while the dragged tab covers between 40%
++  // and 85% of it: before the tab strip would slide it out of the way, and
++  // short of passing it, so plain reordering still works by dragging on.
++  auto overlap_of = [&](views::View* view) -> double {
++    if (!view || !view->GetVisible() || view->width() <= 0 ||
++        !view->parent()) {
++      return 0;
++    }
++    const gfx::Rect rect =
++        views::View::ConvertRectToTarget(view->parent(), context, view->bounds());
++    gfx::Rect shared = rect;
++    shared.Intersect(dragged_rect);
++    const int base = std::min(rect.width(), dragged_rect.width());
++    return base > 0 ? static_cast<double>(shared.width()) / base : 0;
++  };
++  auto in_zone = [](double overlap) {
++    return overlap >= 0.4 && overlap <= 0.85;
++  };
++
++  content::WebContents* target = nullptr;
++  views::View* target_view = nullptr;
++  for (int i = 0; i < model->count() && !target; ++i) {
+     content::WebContents* contents = model->GetWebContentsAt(i);
+     const bool is_dragged = std::any_of(
+         drag_data_.tab_drag_data_.begin(), drag_data_.tab_drag_data_.end(),
+@@ -119,33 +148,52 @@
+       continue;  // Pinned tabs can't be stacked.
+     }
+     views::View* view = drag_position_delegate_->GetTabAt(i);
+-    if (!view || !view->GetVisible() || view->width() <= 0) {
+-      continue;
++    if (in_zone(overlap_of(view))) {
++      target = contents;
++      target_view = view;
+     }
+-    gfx::Point point = point_in_attached_context;
+-    views::View::ConvertPointToTarget(base::to_address(attached_context_), view,
+-                                      &point);
+-    if (!view->GetLocalBounds().Contains(point)) {
+-      continue;
+-    }
+-    // Only the middle half of a tab stacks; its edges reorder as usual.
+-    if (point.x() < view->width() / 4 || point.x() > view->width() * 3 / 4) {
+-      ClearStackTarget();
+-      return false;
+-    }
+-    if (stack_target_.get() != contents) {
+-      ClearStackTarget();
+-      stack_target_ = contents->GetWeakPtr();
+-      stack_hover_start_ = base::TimeTicks::Now();
+-      if (auto* tab = views::AsViewClass<Tab>(view)) {
+-        tab->ShowHover(TabStyle::ShowHoverStyle::kPronounced);
+-        stack_target_view_.SetView(tab);
++  }
++  // A stack shows as one tab (its header); dropping on it adds to the stack.
++  if (!target) {
++    for (const tab_groups::TabGroupId& group :
++         model->group_model()->ListTabGroups()) {
++      views::View* header = attached_context_->GetTabGroupHeader(group);
++      if (!in_zone(overlap_of(header))) {
++        continue;
+       }
+-    }
+-    return true;
++      const gfx::Range range =
++          model->group_model()->GetTabGroup(group)->ListTabs();
++      for (uint32_t i = range.start(); i < range.end() && !target; ++i) {
++        content::WebContents* contents =
++            model->GetWebContentsAt(static_cast<int>(i));
++        const bool is_dragged = std::any_of(
++            drag_data_.tab_drag_data_.begin(), drag_data_.tab_drag_data_.end(),
++            [&](const TabDragData& data) { return data.contents == contents; });
++        if (!is_dragged) {
++          target = contents;
++          target_view = header;
++        }
++      }
++      if (target) {
++        break;
++      }
++    }
+   }
+-  ClearStackTarget();
+-  return false;
++
++  if (!target) {
++    ClearStackTarget();
++    return false;
++  }
++  if (stack_target_.get() != target) {
++    ClearStackTarget();
++    stack_target_ = target->GetWeakPtr();
++    stack_hover_start_ = base::TimeTicks::Now();
++    if (auto* tab = views::AsViewClass<Tab>(target_view)) {
++      tab->ShowHover(TabStyle::ShowHoverStyle::kPronounced);
++      stack_target_view_.SetView(tab);
++    }
++  }
++  return true;
+ }
+ 
+ void DraggingTabsSession::MoveAttached(gfx::Point point_in_screen) {
+@@ -301,6 +349,12 @@
+     }
+   }
+ 
++  // Wren: with stacks, a dragged tab passes stacks by; it only joins one when
++  // dropped onto it (see UpdateStackTarget).
++  if (StacksEnabledFor(attached_model)) {
++    return std::nullopt;
++  }
++
+   // Get the proposed tabstrip model assuming the selection has taken place.
+   std::pair<std::optional<int>, std::optional<int>> adjacent_indices =
+       attached_model->GetAdjacentTabsAfterSelectedMove(
+--- a/chrome/browser/ui/views/tabs/tab_strip.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip.cc
+@@ -1082,8 +1082,10 @@
+       if (!can_insert_into_groups) {
+         return false;
+       }
+-      // Can't drag a tab into a collapsed group.
+-      if (tab_strip_->IsGroupCollapsed(left_group.value())) {
++      // Can't drag a tab into a collapsed group. Wren: nor into a stack,
++      // whose tabs share one entry; dropping onto it stacks instead.
++      if (tab_strip_->IsGroupCollapsed(left_group.value()) ||
++          tab_strip_->IsGroupStacked(left_group.value())) {
+         return false;
+       }
+     }
+@@ -2135,6 +2137,11 @@
+ 
+ void TabStrip::OnGroupContentsChanged(const tab_groups::TabGroupId& group) {
+   tab_container_->OnGroupContentsChanged(group);
++  // Wren: a stack's entry shows its current tab and count, so tabs joining or
++  // leaving the stack change it.
++  if (IsGroupStacked(group)) {
++    RefreshStackHeader(group);
++  }
+ }
+ 
+ void TabStrip::UpdateHoverCard(HoverCardAnchorTarget* anchor_target,

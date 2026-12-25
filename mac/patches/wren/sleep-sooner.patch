@@ -1,0 +1,22 @@
+--- a/chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc
++++ b/chrome/browser/performance_manager/policies/memory_saver_mode_policy.cc
+@@ -219,13 +219,16 @@
+ 
+ base::TimeDelta MemorySaverModePolicy::GetTimeBeforeDiscardForCurrentMode()
+     const {
++  // Wren: hidden tabs sleep sooner than in Chrome (6, 4 and 2 hours), to keep
++  // memory low with many tabs open. Tabs playing sound, in a call, in
++  // picture-in-picture or with unsent form input are still never slept.
+   switch (mode_) {
+     case MemorySaverModeAggressiveness::kConservative:
+-      return base::Hours(6);
++      return base::Hours(2);
+     case MemorySaverModeAggressiveness::kMedium:
+-      return base::Hours(4);
++      return base::Hours(1);
+     case MemorySaverModeAggressiveness::kAggressive:
+-      return base::Hours(2);
++      return base::Minutes(20);
+   }
+   NOTREACHED();
+ }

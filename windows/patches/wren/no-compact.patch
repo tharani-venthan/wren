@@ -1,0 +1,168 @@
+--- a/chrome/browser/ui/helium/helium_layout_state_controller.cc
++++ b/chrome/browser/ui/helium/helium_layout_state_controller.cc
+@@ -25,6 +25,14 @@
+       {prefs::kHeliumLayout, prefs::kHeliumZenMode},
+       base::BindRepeating(&HeliumLayoutStateController::NotifyStateChanged,
+                           base::Unretained(this)));
++
++  // Wren has no Compact layout: move a profile saved with it to Classic, so
++  // the setting reads the same everywhere.
++  if (pref_service_->GetInteger(prefs::kHeliumLayout) ==
++      std::to_underlying(HeliumLayoutType::kCompact)) {
++    pref_service_->SetInteger(prefs::kHeliumLayout,
++                              std::to_underlying(HeliumLayoutType::kClassic));
++  }
+ }
+ 
+ HeliumLayoutStateController::~HeliumLayoutStateController() = default;
+@@ -56,6 +64,10 @@
+ }
+ 
+ void HeliumLayoutStateController::SetBrowserLayout(HeliumLayoutType layout) {
++  // Wren has no Compact layout; asking for it gives Classic.
++  if (layout == HeliumLayoutType::kCompact) {
++    layout = HeliumLayoutType::kClassic;
++  }
+   pref_service_->SetInteger(prefs::kHeliumLayout, std::to_underlying(layout));
+ }
+ 
+@@ -66,6 +78,10 @@
+       layout_value > std::to_underlying(HeliumLayoutType::kMaxValue)) {
+     return HeliumLayoutType::kClassic;
+   }
++  // Wren has no Compact layout. A profile saved with it opens in Classic.
++  if (layout_value == std::to_underlying(HeliumLayoutType::kCompact)) {
++    return HeliumLayoutType::kClassic;
++  }
+ 
+   return static_cast<HeliumLayoutType>(layout_value);
+ }
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -926,9 +926,6 @@
+       break;
+     case IDC_BROWSER_LAYOUT_DYNAMIC:
+       SetBrowserLayout(browser_, HeliumLayoutType::kDynamic);
+-      break;
+-    case IDC_BROWSER_LAYOUT_COMPACT:
+-      SetBrowserLayout(browser_, HeliumLayoutType::kCompact);
+       break;
+     case IDC_BROWSER_LAYOUT_VERTICAL:
+       SetBrowserLayout(browser_, HeliumLayoutType::kVertical);
+@@ -1944,7 +1941,6 @@
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_MENU, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_CLASSIC, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_DYNAMIC, true);
+-  command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_COMPACT, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_VERTICAL, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_VERTICAL_RIGHT,
+                                          true);
+--- a/chrome/browser/ui/views/frame/system_menu_model_builder.cc
++++ b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
+@@ -190,8 +190,6 @@
+         IDC_BROWSER_LAYOUT_CLASSIC, IDS_BROWSER_LAYOUT_CLASSIC);
+     browser_layout_menu_contents_->AddCheckItemWithStringId(
+         IDC_BROWSER_LAYOUT_DYNAMIC, IDS_BROWSER_LAYOUT_DYNAMIC);
+-    browser_layout_menu_contents_->AddCheckItemWithStringId(
+-        IDC_BROWSER_LAYOUT_COMPACT, IDS_BROWSER_LAYOUT_COMPACT);
+     browser_layout_menu_contents_->AddCheckItemWithStringId(
+         IDC_BROWSER_LAYOUT_VERTICAL, IDS_BROWSER_LAYOUT_VERTICAL);
+     auto* layout_controller = HeliumLayoutStateController::From(browser());
+--- a/chrome/browser/ui/browser_shortcuts/browser_shortcut_metadata.cc
++++ b/chrome/browser/ui/browser_shortcuts/browser_shortcut_metadata.cc
+@@ -292,8 +292,6 @@
+       return Label(IDS_SHORTCUT_COMMAND_SWITCH_TO_CLASSIC_LAYOUT);
+     case IDC_BROWSER_LAYOUT_DYNAMIC:
+       return Label(IDS_SHORTCUT_COMMAND_SWITCH_TO_DYNAMIC_LAYOUT);
+-    case IDC_BROWSER_LAYOUT_COMPACT:
+-      return Label(IDS_SHORTCUT_COMMAND_SWITCH_TO_COMPACT_LAYOUT);
+     case IDC_BROWSER_LAYOUT_VERTICAL:
+       return Label(IDS_SHORTCUT_COMMAND_SWITCH_TO_VERTICAL_LAYOUT);
+     case IDC_OPTIONS:
+@@ -367,7 +365,6 @@
+   commands.push_back(IDC_PERFORMANCE);
+   commands.push_back(IDC_BROWSER_LAYOUT_CLASSIC);
+   commands.push_back(IDC_BROWSER_LAYOUT_DYNAMIC);
+-  commands.push_back(IDC_BROWSER_LAYOUT_COMPACT);
+   commands.push_back(IDC_BROWSER_LAYOUT_VERTICAL);
+   commands.push_back(IDC_TOGGLE_ZEN_MODE);
+   commands.push_back(IDC_OPTIONS);
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
+@@ -232,11 +232,6 @@
+       value: BrowserLayout.DYNAMIC,
+       name: loadTimeData.getString('browserLayoutDynamic'),
+       preview: 'dynamic',
+-    },
+-    {
+-      value: BrowserLayout.COMPACT,
+-      name: loadTimeData.getString('browserLayoutCompact'),
+-      preview: 'compact',
+     },
+     {
+       value: BrowserLayout.VERTICAL,
+@@ -281,7 +276,8 @@
+   }
+ 
+   protected showCenteredLocationBarSetting_(): boolean {
+-    return this.browserLayoutPref_?.value !== BrowserLayout.COMPACT;
++    // Wren has no Compact layout, so the centred address bar always applies.
++    return true;
+   }
+ }
+ 
+--- a/components/helium_onboarding/src/pages/Style.svelte
++++ b/components/helium_onboarding/src/pages/Style.svelte
+@@ -9,7 +9,7 @@
+ 
+     const visible = $derived($currentPage === "Style");
+ 
+-    // HeliumLayoutType: 0 classic, 1 compact, 2 vertical.
++    // HeliumLayoutType: 0 classic, 2 vertical. (Wren has no Compact layout.)
+     const layouts = [
+         {
+             value: 2,
+@@ -23,12 +23,6 @@
+             desc: "Tabs on top, with two-row tab stacks. Like Vivaldi.",
+             preview: "classic",
+         },
+-        {
+-            value: 1,
+-            name: "Compact",
+-            desc: "Tabs and address bar in one row. The most room for pages.",
+-            preview: "compact",
+-        },
+     ];
+ 
+     type Look = {
+@@ -144,7 +138,6 @@
+                             <div
+                                 class="preview"
+                                 class:classic={item.preview === "classic"}
+-                                class:compact={item.preview === "compact"}
+                                 class:sidebar={item.preview === "sidebar"}
+                                 aria-hidden="true"
+                             >
+@@ -221,7 +214,7 @@
+ 
+     .layouts {
+         display: grid;
+-        grid-template-columns: repeat(3, 1fr);
++        grid-template-columns: repeat(2, 1fr);
+         gap: 12px;
+     }
+ 
+@@ -297,13 +290,6 @@
+     .classic .p-side { display: none; }
+     .classic .p-page { left: 6px; right: 6px; top: 30px; bottom: 6px; }
+ 
+-    .compact .p-tabs { left: 46px; top: 6px; right: 6px; height: 10px; }
+-    .compact .p-tabs span { width: 18px; }
+-    .compact .p-toolbar { left: 6px; top: 6px; width: 36px; height: 10px;
+-                          background: rgba(127, 127, 127, 0.35); border-radius: 3px; }
+-    .compact .p-side { display: none; }
+-    .compact .p-page { left: 6px; right: 6px; top: 20px; bottom: 6px; }
+-
+     .sidebar .p-tabs { display: none; }
+     .sidebar .p-side { left: 6px; top: 6px; bottom: 6px; width: 30px;
+                        flex-direction: column; }

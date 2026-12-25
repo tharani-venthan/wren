@@ -1,0 +1,25 @@
+--- a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
+@@ -588,6 +588,22 @@
+     result.margins = gfx::OutsetsF::VH(6, 15);
+   }
+   // LINT.ThenChange(//chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm:MacTabStripInsets)
++
++  // Wren: newer macOS versions place and size the window buttons differently
++  // from the values above, which let the first tab run into them. Measure the
++  // real buttons and keep clear of them, with a little room to breathe.
++  if (GetWidget()) {
++    NSWindow* window = GetWidget()->GetNativeWindow().GetNativeNSWindow();
++    NSButton* zoom = [window standardWindowButton:NSWindowZoomButton];
++    if (zoom && !zoom.hidden && zoom.superview) {
++      const NSRect zoom_in_window = [zoom convertRect:zoom.bounds toView:nil];
++      const float right_edge = NSMaxX(zoom_in_window);
++      if (right_edge > result.bounds.right()) {
++        result.bounds.set_width(right_edge - result.bounds.x());
++      }
++    }
++  }
++  result.margins.set_right(result.margins.right() + 6);
+ 
+   // Mirror for when caption buttons are on the "wrong" side.
+   if (!CaptionButtonsOnLeadingEdge()) {

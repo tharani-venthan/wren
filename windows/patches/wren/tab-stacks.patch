@@ -1,0 +1,507 @@
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -121,6 +121,8 @@
+ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
+   // Wren: the workspace shown last (see WrenWorkspaceSwitcher).
+   registry->RegisterStringPref("wren.workspaces.active", std::string());
++  // Wren: two-level tab stacks in the Classic layout (see WrenTabStackBar).
++  registry->RegisterBooleanPref("wren.tabs.stacks", true);
+ #if BUILDFLAG(IS_ANDROID)
+   const uint32_t pref_registration_flags = PrefRegistry::NO_REGISTRATION_FLAGS;
+ #else
+--- a/chrome/browser/ui/views/tabs/tab_container_controller.h
++++ b/chrome/browser/ui/views/tabs/tab_container_controller.h
+@@ -49,6 +49,13 @@
+   // implementation.
+   virtual bool IsGroupCollapsed(const tab_groups::TabGroupId& group) const = 0;
+ 
++  // Wren: whether `group` is shown as a stack, a single chip in the tab row
++  // with its tabs in the stack bar under it. Its tabs are then laid out like
++  // a collapsed group's, while the group stays expanded in the model.
++  virtual bool IsGroupStacked(const tab_groups::TabGroupId& group) const {
++    return false;
++  }
++
+   // Gets the first tab index in `group`, or nullopt if the group is
+   // currently empty. This is always safe to call unlike
+   // ListTabsInGroup().
+--- a/chrome/browser/ui/views/tabs/tab_strip.h
++++ b/chrome/browser/ui/views/tabs/tab_strip.h
+@@ -251,6 +251,7 @@
+ 
+   // TabContainerController AND TabSlotController:
+   bool IsGroupCollapsed(const tab_groups::TabGroupId& group) const override;
++  bool IsGroupStacked(const tab_groups::TabGroupId& group) const override;
+ 
+   // TabSlotController:
+   ui::ListSelectionModel GetSelectionModel() const override;
+--- a/chrome/browser/ui/views/tabs/tab_strip.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
++
++#include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
+ 
+ #include <stddef.h>
+ 
+@@ -1736,6 +1738,10 @@
+   return controller_->IsGroupCollapsed(group);
+ }
+ 
++bool TabStrip::IsGroupStacked(const tab_groups::TabGroupId& group) const {
++  return WrenTabStackBar::StacksEnabled(GetBrowserWindowInterface());
++}
++
+ std::optional<tab_groups::TabGroupId> TabStrip::GetFocusedGroup() const {
+   return controller_->GetFocusedGroup();
+ }
+@@ -1907,6 +1913,19 @@
+ void TabStrip::ToggleTabGroupCollapsedState(
+     const tab_groups::TabGroupId group,
+     ToggleTabGroupCollapsedStateOrigin origin) {
++  // Wren: with stacks, clicking a stack opens it (shows its first tab, and
++  // with it the stack bar) instead of collapsing it.
++  if (IsGroupStacked(group)) {
++    TabStripModel* model = GetBrowserWindowInterface()->GetTabStripModel();
++    const std::optional<int> first = controller_->GetFirstTabInGroup(group);
++    const std::optional<int> active = controller_->GetActiveIndex();
++    if (first && !(active && model->GetTabGroupForTab(*active) == group)) {
++      model->ActivateTabAt(
++          *first, TabStripUserGestureDetails(
++                      TabStripUserGestureDetails::GestureType::kMouse));
++    }
++    return;
++  }
+   int tab_count = GetTabCount();
+   controller_->ToggleTabGroupCollapsedState(group, origin);
+   // If tab count changed, all tab groups are collapsed and we have
+--- a/chrome/browser/ui/views/tabs/tab_strip_layout_helper.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip_layout_helper.cc
+@@ -435,5 +435,6 @@
+   // group.
+   const std::optional<tab_groups::TabGroupId> id = slots_[i].view->group();
+   return slots_[i].type == TabSlotView::ViewType::kTab && id.has_value() &&
+-         controller_->IsGroupCollapsed(id.value());
++         (controller_->IsGroupCollapsed(id.value()) ||
++          controller_->IsGroupStacked(id.value()));
+ }
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -42,6 +42,7 @@
+ #include "chrome/browser/ui/views/frame/multi_contents_view.h"
+ #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
++#include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_background_blur_backdrop.h"
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/helium/frame_corner_radius.h"
+@@ -1673,6 +1674,25 @@
+     layout.AddChild(views().horizontal_tab_strip_region_view, tabstrip_bounds,
+                     layout_data_->tab_strip_type == TabStripType::kHorizontal &&
+                         tabstrip_bounds.height() > 0);
++  }
++
++  // Wren: the tab stack bar, a second row of tabs between the tab row and the
++  // toolbar. Only with a horizontal tab row on top (the Classic layout).
++  if (WrenTabStackBar* stack_bar =
++          WrenTabStackBar::FindIn(views().top_container)) {
++    gfx::Rect bar_bounds;
++    const bool show_bar =
++        stack_bar->ShouldShow() && !needs_exclusion &&
++        layout_data_->tab_strip_type == TabStripType::kHorizontal &&
++        zen.TopChromeVisible();
++    if (show_bar) {
++      bar_bounds = gfx::Rect(params.visual_client_area.x(),
++                             params.visual_client_area.y(),
++                             params.visual_client_area.width(),
++                             stack_bar->GetPreferredSize().height());
++      params.SetTop(bar_bounds.bottom());
++    }
++    layout.AddChild(stack_bar, bar_bounds, show_bar);
+   }
+ 
+   // Lay out toolbar. If toolbar is in the top-most row, it will go into the
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ 
++#include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
++
+ #include <stdint.h>
+ 
+ #include <algorithm>
+@@ -1066,6 +1068,10 @@
+ 
+   top_container_ = AddChildView(std::make_unique<TopContainerView>(this));
+   top_container_insertion_index_ = GetIndexOf(top_container_.get());
++
++  // Wren: tab stack bar, laid out between the tab row and the toolbar.
++  top_container_->AddChildView(
++      std::make_unique<WrenTabStackBar>(browser_.get()));
+ 
+   toolbar_ = top_container_->AddChildView(
+       std::make_unique<ToolbarView>(browser_.get(), this));
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -3268,7 +3268,10 @@
+ }
+ 
+ source_set("top_container_view") {
+-  public = [ "top_container_view.h" ]
++  public = [
++    "top_container_view.h",
++    "wren_tab_stack_bar.h",
++  ]
+   public_deps = [
+     "//base",
+     "//ui/base/metadata",
+@@ -3278,7 +3281,10 @@
+ }
+ 
+ source_set("top_container_view_impl") {
+-  sources = [ "top_container_view.cc" ]
++  sources = [
++    "top_container_view.cc",
++    "wren_tab_stack_bar.cc",
++  ]
+   public_deps = [ ":top_container_view" ]
+   deps = [
+     ":browser_frame_view",
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -378,8 +378,14 @@
+       Minimal URL in the address bar
+     </message>
+     <message name="IDS_SETTINGS_SHOW_PROGRESS_BAR" desc="Label for the toggle that shows loading progress in the address bar.">
+-      Show loading progress in the address bar
++      Show loading progress and percentage in the address bar
++    </message>
++    <message name="IDS_SETTINGS_WREN_TAB_STACKS" desc="Label for the toggle that shows tab groups as two-level tab stacks.">
++      Show tab groups as stacks
+     </message>
++    <message name="IDS_SETTINGS_WREN_TAB_STACKS_SUBLABEL" desc="Explains tab stacks under the toggle.">
++      Each group takes one place in the tab row, and its tabs open in a second row underneath. Classic layout only.
++    </message>
+     <message name="IDS_SETTINGS_BROWSER_ZEN_MODE" desc="Label for the toggle that enables zen mode, hiding browser chrome until hover.">
+       Frameless mode
+     </message>
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -653,6 +653,8 @@
+       {"verticalCollapseShortcut", IDS_SETTINGS_VERTICAL_COLLAPSE_SHORTCUT},
+       {"minimalLocationBar", IDS_SETTINGS_MINIMAL_LOCATION_BAR},
+       {"showProgressBar", IDS_SETTINGS_SHOW_PROGRESS_BAR},
++      {"wrenTabStacks", IDS_SETTINGS_WREN_TAB_STACKS},
++      {"wrenTabStacksSubLabel", IDS_SETTINGS_WREN_TAB_STACKS_SUBLABEL},
+       {"shiftRightClickContextMenu",
+        IDS_SETTINGS_SHIFT_RIGHT_CLICK_CONTEXT_MENU},
+       {"showZoomIndicator", IDS_SETTINGS_SHOW_ZOOM_INDICATOR},
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -232,6 +232,7 @@
+       settings_api::PrefType::kBoolean;
+   (*s_allowlist)[::prefs::kHeliumShowProgressBar] =
+       settings_api::PrefType::kBoolean;
++  (*s_allowlist)["wren.tabs.stacks"] = settings_api::PrefType::kBoolean;
+   (*s_allowlist)[::prefs::kHeliumZenMode] = settings_api::PrefType::kBoolean;
+   (*s_allowlist)[::prefs::kHeliumZenModeSidebarPinned] =
+       settings_api::PrefType::kBoolean;
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.html.ts
+@@ -58,6 +58,11 @@
+       label="$i18n{showProgressBar}">
+   </settings-toggle-button>
+   <settings-toggle-button class="hr"
++      pref-key="wren.tabs.stacks"
++      label="$i18n{wrenTabStacks}"
++      sub-label="$i18n{wrenTabStacksSubLabel}">
++  </settings-toggle-button>
++  <settings-toggle-button class="hr"
+       pref-key="helium.browser.zen_mode"
+       label="$i18n{browserZenMode}"
+       sub-label="$i18n{browserZenModeDescription}">
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.h
+@@ -0,0 +1,80 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_FRAME_WREN_TAB_STACK_BAR_H_
++#define CHROME_BROWSER_UI_VIEWS_FRAME_WREN_TAB_STACK_BAR_H_
++
++#include <optional>
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "components/tabs/public/tab_interface.h"
++#include "components/tab_groups/tab_group_id.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/view.h"
++
++class BrowserWindowInterface;
++
++namespace ui {
++class Event;
++}
++
++// Wren tab stacks, two-level, in the style of Vivaldi.
++//
++// A stack is a tab group. With stacks on, the main tab row shows each group
++// as a single chip (its tabs are laid out at zero width; see
++// TabStrip::IsGroupStacked), and when the active tab is in a group this bar
++// appears under the tab row with that group's tabs. Clicking a tab here
++// switches to it; middle-click closes it.
++//
++// Stacks are on when the "wren.tabs.stacks" setting is on and the window uses
++// the Classic layout, the one with a horizontal tab row above the toolbar.
++class WrenTabStackBar : public views::View, public TabStripModelObserver {
++  METADATA_HEADER(WrenTabStackBar, views::View)
++
++ public:
++  explicit WrenTabStackBar(BrowserWindowInterface* browser);
++  WrenTabStackBar(const WrenTabStackBar&) = delete;
++  WrenTabStackBar& operator=(const WrenTabStackBar&) = delete;
++  ~WrenTabStackBar() override;
++
++  // The setting that turns stacks on, registered in browser_ui_prefs.cc.
++  static constexpr char kStacksPref[] = "wren.tabs.stacks";
++
++  static bool StacksEnabled(BrowserWindowInterface* browser);
++  static WrenTabStackBar* FindIn(views::View* top_container);
++
++  bool ShouldShow() const { return shown_group_.has_value(); }
++
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++  void OnTabGroupChanged(const TabGroupChange& change) override;
++  void OnTabChangedAt(tabs::TabInterface* tab,
++                      TabChangeType change_type) override;
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++
++ private:
++  void Rebuild();
++  void OnTabButtonPressed(tabs::TabHandle tab, const ui::Event& event);
++  // Runs after the click has finished, since activating or closing a tab
++  // rebuilds this bar and deletes the button that was clicked.
++  void ActivateOrClose(tabs::TabHandle tab, bool close);
++
++  raw_ptr<BrowserWindowInterface> browser_;
++  std::optional<tab_groups::TabGroupId> shown_group_;
++  PrefChangeRegistrar pref_change_registrar_;
++  base::CallbackListSubscription layout_subscription_;
++  base::WeakPtrFactory<WrenTabStackBar> weak_factory_{this};
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_FRAME_WREN_TAB_STACK_BAR_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
+@@ -0,0 +1,195 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
++
++#include <memory>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/helium/helium_layout_state_controller.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
++#include "chrome/browser/ui/tabs/tab_enums.h"
++#include "chrome/browser/ui/tabs/tab_group_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/prefs/pref_service.h"
++#include "components/tabs/public/tab_group.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/events/event.h"
++#include "ui/events/event_constants.h"
++#include "ui/views/background.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/view_utils.h"
++
++namespace {
++
++constexpr int kBarHeight = 32;
++constexpr int kButtonHeight = 26;
++constexpr int kButtonMaxWidth = 220;
++constexpr int kButtonMinWidth = 72;
++constexpr int kButtonRadius = 8;
++
++}  // namespace
++
++WrenTabStackBar::WrenTabStackBar(BrowserWindowInterface* browser)
++    : browser_(browser) {
++  auto layout = std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(3, 8), 4);
++  layout->set_cross_axis_alignment(
++      views::BoxLayout::CrossAxisAlignment::kCenter);
++  SetLayoutManager(std::move(layout));
++
++  browser_->GetTabStripModel()->AddObserver(this);
++
++  pref_change_registrar_.Init(browser_->GetProfile()->GetPrefs());
++  pref_change_registrar_.Add(
++      kStacksPref, base::BindRepeating(&WrenTabStackBar::Rebuild,
++                                       base::Unretained(this)));
++  if (auto* layout_state = HeliumLayoutStateController::From(browser_)) {
++    layout_subscription_ = layout_state->RegisterOnStateChanged(
++        base::BindRepeating([](WrenTabStackBar* bar,
++                               HeliumLayoutStateController*) { bar->Rebuild(); },
++                            base::Unretained(this)));
++  }
++  Rebuild();
++}
++
++WrenTabStackBar::~WrenTabStackBar() {
++  // TabStripModelObserver removes itself from the model on destruction.
++}
++
++// static
++bool WrenTabStackBar::StacksEnabled(BrowserWindowInterface* browser) {
++  if (!browser || !browser->GetProfile()->GetPrefs()->GetBoolean(kStacksPref)) {
++    return false;
++  }
++  auto* layout_state = HeliumLayoutStateController::From(browser);
++  return layout_state && layout_state->IsClassicLayout();
++}
++
++// static
++WrenTabStackBar* WrenTabStackBar::FindIn(views::View* top_container) {
++  if (!top_container) {
++    return nullptr;
++  }
++  for (views::View* child : top_container->children()) {
++    if (auto* bar = views::AsViewClass<WrenTabStackBar>(child)) {
++      return bar;
++    }
++  }
++  return nullptr;
++}
++
++void WrenTabStackBar::OnTabStripModelChanged(
++    TabStripModel* tab_strip_model,
++    const TabStripModelChange& change,
++    const TabStripSelectionChange& selection) {
++  Rebuild();
++}
++
++void WrenTabStackBar::OnTabGroupChanged(const TabGroupChange& change) {
++  Rebuild();
++}
++
++void WrenTabStackBar::OnTabChangedAt(tabs::TabInterface* tab,
++                                     TabChangeType change_type) {
++  // Titles and icons; only matters for tabs in the stack on show.
++  TabStripModel* model = browser_->GetTabStripModel();
++  const int index = model->GetIndexOfTab(tab);
++  if (shown_group_ && index != TabStripModel::kNoTab &&
++      model->GetTabGroupForTab(index) == shown_group_) {
++    Rebuild();
++  }
++}
++
++gfx::Size WrenTabStackBar::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  return gfx::Size(0, ShouldShow() ? kBarHeight : 0);
++}
++
++void WrenTabStackBar::Rebuild() {
++  const bool was_shown = ShouldShow();
++  RemoveAllChildViews();
++  shown_group_.reset();
++
++  TabStripModel* model = browser_->GetTabStripModel();
++  const int active = model->active_index();
++  if (StacksEnabled(browser_) && active != TabStripModel::kNoTab) {
++    shown_group_ = model->GetTabGroupForTab(active);
++  }
++
++  if (shown_group_) {
++    const gfx::Range range =
++        model->group_model()->GetTabGroup(*shown_group_)->ListTabs();
++    for (uint32_t i = range.start(); i < range.end(); ++i) {
++      tabs::TabInterface* tab = model->GetTabAtIndex(static_cast<int>(i));
++      TabUIHelper* helper = TabUIHelper::From(tab);
++      auto button = std::make_unique<views::LabelButton>(
++          base::BindRepeating(&WrenTabStackBar::OnTabButtonPressed,
++                              base::Unretained(this), tab->GetHandle()),
++          helper ? helper->GetTitle() : std::u16string());
++      if (helper) {
++        button->SetImageModel(views::Button::STATE_NORMAL,
++                              helper->GetFavicon());
++      }
++      button->SetTriggerableEventFlags(ui::EF_LEFT_MOUSE_BUTTON |
++                                       ui::EF_MIDDLE_MOUSE_BUTTON);
++      button->SetTooltipText(helper ? helper->GetTitle() : std::u16string());
++      button->SetTextSubpixelRenderingEnabled(false);
++      button->SetElideBehavior(gfx::ELIDE_TAIL);
++      button->SetMinSize(gfx::Size(kButtonMinWidth, kButtonHeight));
++      button->SetMaxSize(gfx::Size(kButtonMaxWidth, kButtonHeight));
++      button->SetBorder(nullptr);
++      button->SetImageLabelSpacing(6);
++      if (static_cast<int>(i) == active) {
++        button->SetBackground(views::CreateRoundedRectBackground(
++            kColorTabBackgroundActiveFrameActive, kButtonRadius));
++      }
++      AddChildView(std::move(button));
++    }
++  }
++
++  if (was_shown != ShouldShow()) {
++    PreferredSizeChanged();
++  } else {
++    InvalidateLayout();
++  }
++  SchedulePaint();
++}
++
++void WrenTabStackBar::OnTabButtonPressed(tabs::TabHandle tab,
++                                         const ui::Event& event) {
++  const bool close = event.flags() & ui::EF_MIDDLE_MOUSE_BUTTON;
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&WrenTabStackBar::ActivateOrClose,
++                                weak_factory_.GetWeakPtr(), tab, close));
++}
++
++void WrenTabStackBar::ActivateOrClose(tabs::TabHandle tab, bool close) {
++  tabs::TabInterface* tab_interface = tab.Get();
++  if (!tab_interface) {
++    return;
++  }
++  TabStripModel* model = browser_->GetTabStripModel();
++  const int index = model->GetIndexOfTab(tab_interface);
++  if (index == TabStripModel::kNoTab) {
++    return;
++  }
++  if (close) {
++    model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE |
++                                         TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
++  } else {
++    model->ActivateTabAt(index, TabStripUserGestureDetails(
++                                    TabStripUserGestureDetails::GestureType::kMouse));
++  }
++}
++
++BEGIN_METADATA(WrenTabStackBar)
++END_METADATA

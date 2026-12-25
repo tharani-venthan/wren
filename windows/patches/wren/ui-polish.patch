@@ -1,0 +1,97 @@
+--- a/chrome/browser/ui/views/tabs/tab_group_header.cc
++++ b/chrome/browser/ui/views/tabs/tab_group_header.cc
+@@ -568,6 +568,12 @@
+     }
+   } else {
+     group_title_ = tab_slot_controller_->GetGroupTitle(tab_group_id);
++    // Wren: an unnamed group (or stack) says how many tabs it holds, rather
++    // than showing as a blank chip.
++    if (group_title_.empty() && tab_group) {
++      group_title_ = l10n_util::GetPluralStringFUTF16(
++          IDS_TAB_GROUP_HEADER_EPHEMERAL_TAB_COUNT, tab_group->tab_count());
++    }
+     color_ = tab_slot_controller_->GetPaintedGroupColor(
+         tab_slot_controller_->GetGroupColorId(tab_group_id));
+   }
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+@@ -557,7 +557,9 @@
+   tab_group_visual_data_ = tab_group_data.visual_data;
+   is_shared_ = tab_group_data.is_sharing_group;
+ 
+-  if (delegate_->IsValid() && delegate_->GetTabGroup().is_ephemeral()) {
++  // Wren: unnamed groups show their tab count, like temporary ones.
++  if (delegate_->IsValid() && (delegate_->GetTabGroup().is_ephemeral() ||
++                               tab_group_visual_data_.title().empty())) {
+     OnTabCountChanged();
+   } else {
+     group_header_label_->SetText(tab_group_visual_data_.title());
+@@ -577,7 +579,8 @@
+ }
+ 
+ void TabGroupHeaderView::OnTabCountChanged() {
+-  if (delegate_->IsValid() && delegate_->GetTabGroup().is_ephemeral()) {
++  if (delegate_->IsValid() && (delegate_->GetTabGroup().is_ephemeral() ||
++                               tab_group_visual_data_.title().empty())) {
+     const int tab_count = delegate_->GetTabGroup().tab_count();
+     group_header_label_->SetText(l10n_util::GetPluralStringFUTF16(
+         IDS_TAB_GROUP_HEADER_EPHEMERAL_TAB_COUNT, tab_count));
+--- a/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
++++ b/chrome/browser/ui/views/frame/wren_tab_stack_bar.cc
+@@ -23,6 +23,7 @@
+ #include "ui/base/models/image_model.h"
+ #include "ui/events/event.h"
+ #include "ui/events/event_constants.h"
++#include "ui/color/color_id.h"
+ #include "ui/views/background.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/layout/box_layout.h"
+@@ -45,6 +46,8 @@
+   layout->set_cross_axis_alignment(
+       views::BoxLayout::CrossAxisAlignment::kCenter);
+   SetLayoutManager(std::move(layout));
++  // Part of the tab area, so it takes the tab bar's colour in every theme.
++  SetBackground(views::CreateSolidBackground(ui::kColorFrameActive));
+ 
+   browser_->GetTabStripModel()->AddObserver(this);
+ 
+@@ -148,9 +151,13 @@
+       button->SetMaxSize(gfx::Size(kButtonMaxWidth, kButtonHeight));
+       button->SetBorder(nullptr);
+       button->SetImageLabelSpacing(6);
++      // Text in the tab colours, readable on the bar and on the active pill.
+       if (static_cast<int>(i) == active) {
+         button->SetBackground(views::CreateRoundedRectBackground(
+             kColorTabBackgroundActiveFrameActive, kButtonRadius));
++        button->SetEnabledTextColors(kColorTabForegroundActiveFrameActive);
++      } else {
++        button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
+       }
+       AddChildView(std::move(button));
+     }
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
+@@ -28,6 +28,9 @@
+ #include "ui/base/base_window.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/color/color_id.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "components/vector_icons/vector_icons.h"
++#include "ui/base/models/image_model.h"
+ #include "ui/views/background.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+@@ -242,7 +245,12 @@
+   auto add = std::make_unique<views::LabelButton>(
+       base::BindRepeating(&WrenWorkspaceSwitcher::NewWorkspace,
+                           base::Unretained(this)),
+-      u"+");
++      std::u16string());
++  // A windows icon, so it isn't mistaken for "New tab".
++  add->SetImageModel(views::Button::STATE_NORMAL,
++                     ui::ImageModel::FromVectorIcon(
++                         vector_icons::kDesktopWindowsIcon,
++                         kColorTabForegroundInactiveFrameActive, 16));
+   add->SetTooltipText(u"New workspace");
+   add->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+   add->SetTextSubpixelRenderingEnabled(false);

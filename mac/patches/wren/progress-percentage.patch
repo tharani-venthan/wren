@@ -1,0 +1,133 @@
+--- a/chrome/browser/ui/views/location_bar/location_bar_progress_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_progress_view.h
+@@ -28,8 +28,13 @@
+ 
+   void SetWebContents(content::WebContents* contents);
+   void SetLocationBarFocused(bool focused);
++  // Wren: where the address text area ends, so the percentage sits just
++  // before the icons on the right of the address bar.
++  void SetTextEndX(int x);
+ 
+  private:
++  // Wren: fills the address bar as the page loads and shows the percentage.
++  void PaintFillAndPercentage(gfx::Canvas* canvas, double progress, double fade);
+   double GetDisplayedProgress() const;
+   void BeginLoading(double progress);
+   void SetProgress(double progress);
+@@ -65,6 +70,7 @@
+   bool has_active_progress_ = false;
+   bool location_bar_focused_ = false;
+   bool finishing_ = false;
++  int text_end_x_ = 0;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_LOCATION_BAR_PROGRESS_VIEW_H_
+--- a/chrome/browser/ui/views/location_bar/location_bar_progress_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_progress_view.cc
+@@ -14,6 +14,9 @@
+ #include "cc/paint/paint_filter.h"
+ #include "cc/paint/paint_flags.h"
+ #include "cc/paint/paint_shader.h"
++#include "base/i18n/rtl.h"
++#include "base/strings/string_number_conversions.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
+@@ -29,6 +32,8 @@
+ #include "ui/gfx/animation/animation.h"
+ #include "ui/gfx/animation/animation_container.h"
+ #include "ui/gfx/canvas.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/text_utils.h"
+ #include "ui/gfx/color_utils.h"
+ #include "ui/gfx/geometry/rect_f.h"
+ #include "ui/gfx/geometry/skia_conversions.h"
+@@ -122,6 +127,14 @@
+   SyncFromWebContents();
+ }
+ 
++void LocationBarProgressView::SetTextEndX(int x) {
++  if (text_end_x_ == x) {
++    return;
++  }
++  text_end_x_ = x;
++  SchedulePaint();
++}
++
+ void LocationBarProgressView::SetLocationBarFocused(bool focused) {
+   if (location_bar_focused_ == focused) {
+     return;
+@@ -269,6 +282,8 @@
+       gfx::RectToSkRect(GetLocalBounds()), corner_radius, corner_radius);
+   canvas->ClipPath(SkPath::RRect(clip), /*do_anti_alias=*/true);
+ 
++  PaintFillAndPercentage(canvas, progress, fade);
++
+   cc::PaintFlags flags;
+   flags.setAntiAlias(true);
+   flags.setStyle(cc::PaintFlags::kFill_Style);
+@@ -360,6 +375,53 @@
+                  kGeometry.shine_height),
+       kGeometry.shine_height / 2.0f, flags);
+   canvas->Restore();
++}
++
++void LocationBarProgressView::PaintFillAndPercentage(gfx::Canvas* canvas,
++                                                     double progress,
++                                                     double fade) {
++  // Fill: the loaded part of the address bar, tinted with the accent colour.
++  // Plain fills only (no blur), so it costs almost nothing to draw.
++  constexpr double kFillOpacity = 0.16;
++  const SkColor primary_color =
++      GetColorProvider()->GetColor(ui::kColorSysPrimary);
++  cc::PaintFlags fill;
++  fill.setAntiAlias(true);
++  fill.setStyle(cc::PaintFlags::kFill_Style);
++  fill.setColor(WithOpacity(primary_color, kFillOpacity * fade));
++  canvas->DrawRect(gfx::RectF(0, 0, static_cast<float>(width()) * progress,
++                              static_cast<float>(height())),
++                   fill);
++
++  // Percentage, right-aligned at the end of the text area. The canvas is
++  // mirrored in right-to-left languages, which would mirror the digits too,
++  // so it is left out there.
++  if (base::i18n::IsRTL() || text_end_x_ <= 0) {
++    return;
++  }
++  const int percent =
++      std::clamp(static_cast<int>(std::lround(progress * 100.0)), 0, 100);
++  const std::u16string text = base::NumberToString16(percent) + u"%";
++  const gfx::FontList font = gfx::FontList().DeriveWithSizeDelta(-1);
++  constexpr int kPadding = 6;
++  const int text_width = gfx::GetStringWidth(text, font) + 2 * kPadding;
++  const int text_height = font.GetHeight() + 4;
++  const gfx::Rect pill(text_end_x_ - text_width, (height() - text_height) / 2,
++                       text_width, text_height);
++  if (pill.x() < height()) {
++    return;  // Address bar too narrow.
++  }
++  // Behind the digits, the address bar's own colour, so long addresses
++  // running underneath stay out of the way.
++  cc::PaintFlags pill_flags;
++  pill_flags.setAntiAlias(true);
++  pill_flags.setColor(WithOpacity(
++      GetColorProvider()->GetColor(kColorLocationBarBackground), 0.92 * fade));
++  canvas->DrawRoundRect(gfx::RectF(pill), text_height / 2.0f, pill_flags);
++  canvas->DrawStringRectWithFlags(
++      text, font,
++      WithOpacity(GetColorProvider()->GetColor(kColorOmniboxTextDimmed), fade),
++      pill, gfx::Canvas::TEXT_ALIGN_CENTER);
+ }
+ 
+ void LocationBarProgressView::VisibilityChanged(views::View* starting_from,
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -1088,6 +1088,7 @@
+   }
+ 
+   loading_progress_view_->SetBoundsRect(GetLocalBounds());
++  loading_progress_view_->SetTextEndX(location_bounds.right());
+ 
+   LayoutSuperclass<View>(this);
+ }

@@ -1,0 +1,6 @@
+[submodule "mac/helium-chromium"]
+	path = mac/helium-chromium
+	url = https://github.com/imputnet/helium.git
+[submodule "windows/helium-chromium"]
+	path = windows/helium-chromium
+	url = https://github.com/imputnet/helium.git

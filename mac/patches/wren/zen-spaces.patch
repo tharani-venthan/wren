@@ -1,0 +1,527 @@
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/wren_space_dialog.h
+@@ -0,0 +1,36 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_SPACE_DIALOG_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_SPACE_DIALOG_H_
++
++#include <string>
++#include <utility>
++
++#include "base/functional/callback.h"
++
++namespace views {
++class View;
++}
++
++// Wren's "Create a space" / "Edit space" panel, in the style of Zen: a name
++// and an icon picked from a grid of emoji. Opens as a bubble on `anchor`.
++// `done` gets the name and the icon (an emoji, or empty for none) when the
++// person confirms; nothing happens if they cancel.
++using WrenSpaceDialogDone =
++    base::OnceCallback<void(std::u16string name, std::u16string icon)>;
++void ShowWrenSpaceDialog(views::View* anchor,
++                         bool editing,
++                         const std::u16string& name,
++                         const std::u16string& icon,
++                         WrenSpaceDialogDone done);
++
++// A space is stored as its window's title, "<icon> <name>" when it has an
++// icon. These convert between the two.
++std::u16string MakeWrenSpaceTitle(const std::u16string& name,
++                                  const std::u16string& icon);
++std::pair<std::u16string, std::u16string> SplitWrenSpaceTitle(
++    const std::u16string& title);  // {name, icon}
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_SPACE_DIALOG_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/wren_space_dialog.cc
+@@ -0,0 +1,164 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/tabs/vertical/wren_space_dialog.h"
++
++#include <memory>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/memory/raw_ptr.h"
++#include "base/strings/string_util.h"
++#include "ui/base/interaction/element_identifier.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/dialog_model.h"
++#include "ui/color/color_id.h"
++#include "ui/gfx/font_list.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/background.h"
++#include "ui/views/bubble/bubble_dialog_model_host.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/layout/wren_corner_cap.h"
++#include "ui/views/style/typography.h"
++#include "ui/views/view.h"
++#include "ui/views/widget/widget.h"
++
++namespace {
++
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kWrenSpaceNameField);
++
++// The icons on offer, as in Zen's picker (a short list rather than a search).
++constexpr const char16_t* kIcons[] = {
++    u"🏠", u"💼", u"🎨", u"📚", u"🎮", u"🎵", u"✈️", u"🛒",
++    u"💻", u"🧪", u"⭐", u"🌱", u"🔥", u"🌙", u"☕", u"📷",
++    u"🎬", u"💡", u"🏃", u"🍳", u"💬", u"📝", u"🔒", u"🌍",
++};
++constexpr size_t kIconsPerRow = 6;
++constexpr int kIconButtonSize = 36;
++
++// The grid of icons. Clicking one selects it; clicking it again clears it.
++class IconGrid : public views::View {
++  METADATA_HEADER(IconGrid, views::View)
++
++ public:
++  explicit IconGrid(std::shared_ptr<std::u16string> selected)
++      : selected_(std::move(selected)) {
++    SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(4, 0), 4));
++    views::View* row = nullptr;
++    for (size_t i = 0; i < std::size(kIcons); ++i) {
++      if (i % kIconsPerRow == 0) {
++        row = AddChildView(std::make_unique<views::View>());
++        row->SetLayoutManager(std::make_unique<views::BoxLayout>(
++            views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
++      }
++      auto button = std::make_unique<views::LabelButton>(
++          base::BindRepeating(&IconGrid::Select, base::Unretained(this), i),
++          kIcons[i],
++          // Bigger emoji, like Zen's picker.
++          views::style::CONTEXT_DIALOG_TITLE);
++      button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++      button->SetMinSize(gfx::Size(kIconButtonSize, kIconButtonSize));
++      button->SetMaxSize(gfx::Size(kIconButtonSize, kIconButtonSize));
++      button->SetTooltipText(kIcons[i]);
++      buttons_.push_back(row->AddChildView(std::move(button)));
++    }
++    Refresh();
++  }
++
++ private:
++  void Select(size_t index) {
++    *selected_ = (*selected_ == kIcons[index]) ? u"" : kIcons[index];
++    Refresh();
++  }
++
++  void Refresh() {
++    for (size_t i = 0; i < buttons_.size(); ++i) {
++      if (*selected_ == kIcons[i]) {
++        buttons_[i]->SetBackground(views::CreateRoundedRectBackground(
++            ui::kColorSysTonalContainer,
++            views::WrenCapCornerRadius(kIconButtonSize / 4)));
++      } else {
++        buttons_[i]->SetBackground(nullptr);
++      }
++    }
++  }
++
++  std::shared_ptr<std::u16string> selected_;
++  std::vector<raw_ptr<views::LabelButton>> buttons_;
++};
++
++BEGIN_METADATA(IconGrid)
++END_METADATA
++
++}  // namespace
++
++void ShowWrenSpaceDialog(views::View* anchor,
++                         bool editing,
++                         const std::u16string& name,
++                         const std::u16string& icon,
++                         WrenSpaceDialogDone done) {
++  auto selected = std::make_shared<std::u16string>(icon);
++  // The OK callback reads the name from the model, which only exists once
++  // built.
++  auto model_holder = std::make_shared<ui::DialogModel*>(nullptr);
++
++  ui::DialogModel::Builder builder;
++  builder.SetTitle(editing ? u"Edit space" : u"Create a space")
++      .AddTextfield(kWrenSpaceNameField, u"Name", name,
++                    ui::DialogModelTextfield::Params().SetAccessibleName(
++                        u"Space name"))
++      .AddCustomField(std::make_unique<views::BubbleDialogModelHost::CustomView>(
++          std::make_unique<IconGrid>(selected),
++          views::BubbleDialogModelHost::FieldType::kControl))
++      .SetInitiallyFocusedField(kWrenSpaceNameField)
++      .AddOkButton(
++          base::BindOnce(
++              [](std::shared_ptr<ui::DialogModel*> model,
++                 std::shared_ptr<std::u16string> chosen_icon,
++                 WrenSpaceDialogDone on_done) {
++                std::u16string chosen_name;
++                if (*model) {
++                  chosen_name = std::u16string(base::TrimWhitespace(
++                      (*model)
++                          ->GetTextfieldByUniqueId(kWrenSpaceNameField)
++                          ->text(),
++                      base::TRIM_ALL));
++                }
++                if (chosen_name.empty()) {
++                  chosen_name = u"Space";
++                }
++                std::move(on_done).Run(chosen_name, *chosen_icon);
++              },
++              model_holder, selected, std::move(done)),
++          ui::DialogModel::Button::Params().SetLabel(editing ? u"Save"
++                                                             : u"Create"))
++      .AddCancelButton(base::DoNothing());
++  std::unique_ptr<ui::DialogModel> model = builder.Build();
++  *model_holder = model.get();
++
++  auto bubble = std::make_unique<views::BubbleDialogModelHost>(
++      std::move(model), anchor, views::BubbleBorder::BOTTOM_CENTER);
++  views::BubbleDialogDelegate::CreateBubbleDeprecated(
++      std::move(bubble), views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET)
++      ->Show();
++}
++
++std::u16string MakeWrenSpaceTitle(const std::u16string& name,
++                                  const std::u16string& icon) {
++  return icon.empty() ? name : icon + u" " + name;
++}
++
++std::pair<std::u16string, std::u16string> SplitWrenSpaceTitle(
++    const std::u16string& title) {
++  for (const char16_t* candidate : kIcons) {
++    const std::u16string prefix = std::u16string(candidate) + u" ";
++    if (base::StartsWith(title, prefix)) {
++      return {title.substr(prefix.size()), candidate};
++    }
++  }
++  return {title, u""};
++}
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h
+@@ -6,10 +6,12 @@
+ #define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_WREN_WORKSPACE_SWITCHER_H_
+ 
+ #include <memory>
++#include <string>
+ #include <vector>
+ 
+ #include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "base/scoped_observation.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/menus/simple_menu_model.h"
+@@ -66,7 +68,11 @@
+ 
+  private:
+   void Rebuild();
++  // Opens the "Create a space" panel; CreateWorkspace() makes the window.
+   void NewWorkspace();
++  void CreateWorkspace(const std::string& name);
++  void EditCurrentSpace();
++  void ShowDownloads();
+ 
+   // views::View:
+   void AddedToWidget() override;
+@@ -88,6 +94,9 @@
+   raw_ptr<BrowserWindowInterface> browser_;
+   bool collapsed_ = false;
+   base::CallbackListSubscription collapse_subscription_;
++  raw_ptr<views::View> current_button_ = nullptr;
++  raw_ptr<views::View> add_button_ = nullptr;
++  base::WeakPtrFactory<WrenWorkspaceSwitcher> weak_factory_{this};
+   std::unique_ptr<ui::SimpleMenuModel> menu_model_;
+   std::unique_ptr<views::MenuRunner> menu_runner_;
+   base::ScopedObservation<views::Widget, views::WidgetObserver>
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
+@@ -4,11 +4,19 @@
+ 
+ #include "chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h"
+ 
++#include "chrome/browser/ui/chrome_pages.h"
++
++#include "chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.h"
++
++#include "chrome/browser/ui/views/tabs/vertical/wren_space_dialog.h"
++
+ #include <algorithm>
+ #include <string>
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/command_line.h"
+ #include "base/i18n/case_conversion.h"
+ #include "base/no_destructor.h"
+ #include "base/strings/string_number_conversions.h"
+@@ -157,6 +165,12 @@
+ END_METADATA
+ 
+ std::u16string Initial(const std::string& title) {
++  // A space with an icon shows its icon.
++  const std::u16string icon =
++      SplitWrenSpaceTitle(base::UTF8ToUTF16(title)).second;
++  if (!icon.empty()) {
++    return icon;
++  }
+   std::u16string name = base::UTF8ToUTF16(title);
+   if (name.empty()) {
+     return u"•";
+@@ -190,6 +204,19 @@
+                                  tabs::VerticalTabStripCollapseState::kExpanded);
+             },
+             base::Unretained(this)));
++  }
++
++  // Developer tool (see wren_debug_snapshot.cc): open the panel on start so
++  // it can be checked without a mouse.
++  static bool opened_for_debug = false;
++  if (!opened_for_debug && base::CommandLine::ForCurrentProcess()->HasSwitch(
++                               "wren-debug-open-space-panel")) {
++    opened_for_debug = true;
++    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE,
++        base::BindOnce(&WrenWorkspaceSwitcher::NewWorkspace,
++                       weak_factory_.GetWeakPtr()),
++        base::Seconds(4));
+   }
+ 
+   static base::NoDestructor<base::CallbackListSubscription> restored(
+@@ -279,7 +306,26 @@
+   const std::vector<BrowserWindowInterface*> workspaces =
+       GetWorkspaces(browser_);
+ 
+-  // Zen-style: the workspaces sit in the middle of the bar, + on the right.
++  current_button_ = nullptr;
++  add_button_ = nullptr;
++
++  // Zen-style: downloads on the left, the spaces in the middle, + on the
++  // right.
++  auto downloads = std::make_unique<views::LabelButton>(
++      base::BindRepeating(&WrenWorkspaceSwitcher::ShowDownloads,
++                          base::Unretained(this)),
++      std::u16string());
++  downloads->SetImageModel(
++      views::Button::STATE_NORMAL,
++      ui::ImageModel::FromVectorIcon(vector_icons::kDownloadIcon,
++                                     kColorTabForegroundInactiveFrameActive,
++                                     16));
++  downloads->SetTooltipText(u"Downloads");
++  downloads->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++  downloads->SetMinSize(gfx::Size(kButtonSize, kButtonSize));
++  downloads->SetMaxSize(gfx::Size(kButtonSize, kButtonSize));
++  AddChildView(std::move(downloads));
++
+   layout->SetFlexForView(AddChildView(std::make_unique<views::View>()), 1);
+ 
+   size_t position = 0;
+@@ -303,7 +349,7 @@
+       auto current = std::make_unique<WorkspaceDot>(switch_to, true);
+       current->SetTooltipText(tooltip);
+       current->set_context_menu_controller(this);
+-      AddChildView(std::move(current));
++      current_button_ = AddChildView(std::move(current));
+     } else if (workspace == browser_) {
+       // The current workspace: its initial in a soft pill.
+       auto current =
+@@ -316,7 +362,7 @@
+           kColorTabBackgroundActiveFrameActive, (kButtonSize - 4) / 2.0f));
+       current->SetTooltipText(tooltip);
+       current->set_context_menu_controller(this);
+-      AddChildView(std::move(current));
++      current_button_ = AddChildView(std::move(current));
+     } else {
+       // Other workspaces: a dot each.
+       auto dot = std::make_unique<WorkspaceDot>(switch_to, false);
+@@ -335,35 +381,60 @@
+   add->SetImageModel(views::Button::STATE_NORMAL,
+                      ui::ImageModel::FromVectorIcon(
+                          kAddIcon, kColorTabForegroundInactiveFrameActive, 16));
+-  add->SetTooltipText(u"New workspace");
++  add->SetTooltipText(u"Create a space");
+   add->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+   add->SetTextSubpixelRenderingEnabled(false);
+   add->SetMinSize(gfx::Size(kButtonSize, kButtonSize));
+   add->SetMaxSize(gfx::Size(kButtonSize, kButtonSize));
+   add->set_context_menu_controller(this);
+-  AddChildView(std::move(add));
++  add_button_ = AddChildView(std::move(add));
+ 
+   SetVisible(!collapsed_);
+   PreferredSizeChanged();
+ }
+ 
+ void WrenWorkspaceSwitcher::NewWorkspace() {
+-  std::vector<BrowserWindowInterface*> workspaces = GetWorkspaces(browser_);
++  // Zen-style: ask for a name and an icon first.
++  ShowWrenSpaceDialog(
++      add_button_ ? add_button_.get() : static_cast<views::View*>(this),
++      /*editing=*/false, std::u16string(), std::u16string(),
++      base::BindOnce(
++          [](base::WeakPtr<WrenWorkspaceSwitcher> self, std::u16string name,
++             std::u16string icon) {
++            if (self) {
++              self->CreateWorkspace(
++                  base::UTF16ToUTF8(MakeWrenSpaceTitle(name, icon)));
++            }
++          },
++          weak_factory_.GetWeakPtr()));
++}
++
++void WrenWorkspaceSwitcher::EditCurrentSpace() {
++  const auto [name, icon] =
++      SplitWrenSpaceTitle(base::UTF8ToUTF16(TitleOf(browser_)));
++  ShowWrenSpaceDialog(
++      current_button_ ? current_button_.get() : static_cast<views::View*>(this),
++      /*editing=*/true, name, icon,
++      base::BindOnce(
++          [](base::WeakPtr<WrenWorkspaceSwitcher> self, std::u16string name,
++             std::u16string icon) {
++            if (!self) {
++              return;
++            }
++            WindowMetadataController::From(self->browser_)
++                ->SetWindowUserTitle(
++                    base::UTF16ToUTF8(MakeWrenSpaceTitle(name, icon)));
++            self->Rebuild();
++          },
++          weak_factory_.GetWeakPtr()));
++}
++
++void WrenWorkspaceSwitcher::CreateWorkspace(const std::string& name) {
++  // The window already on screen becomes the first space, as in Zen.
+   WindowMetadataController* current = WindowMetadataController::From(browser_);
+   if (current->user_title().empty()) {
+-    current->SetWindowUserTitle("Workspace 1");
++    current->SetWindowUserTitle("Space");
+   }
+-  // First unused "Workspace N".
+-  std::string name;
+-  for (size_t n = workspaces.size() + 1;; ++n) {
+-    name = "Workspace " + base::NumberToString(n);
+-    if (std::none_of(workspaces.begin(), workspaces.end(),
+-                     [&](BrowserWindowInterface* w) {
+-                       return TitleOf(w) == name;
+-                     })) {
+-      break;
+-    }
+-  }
+ 
+   BrowserWindowCreateParams params(BrowserWindowInterface::TYPE_NORMAL,
+                                    *browser_->GetProfile(),
+@@ -379,6 +450,15 @@
+   SwitchWorkspace(browser_, created);
+ }
+ 
++void WrenWorkspaceSwitcher::ShowDownloads() {
++  auto* downloads = DownloadToolbarUIController::From(browser_);
++  if (downloads && downloads->IsShowing()) {
++    downloads->ShowDetails();
++  } else {
++    chrome::ShowDownloads(browser_);
++  }
++}
++
+ void WrenWorkspaceSwitcher::AddedToWidget() {
+   widget_observation_.Observe(GetWidget());
+ }
+@@ -393,7 +473,7 @@
+     ui::mojom::MenuSourceType source_type) {
+   const bool several = GetWorkspaces(browser_).size() > 1;
+   menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
+-  menu_model_->AddItem(kRename, u"Rename workspace…");
++  menu_model_->AddItem(kRename, u"Edit space…");
+   menu_model_->AddItem(kNewWorkspace, u"New workspace");
+   if (several) {
+     menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+@@ -411,7 +491,7 @@
+ void WrenWorkspaceSwitcher::ExecuteCommand(int command_id, int event_flags) {
+   switch (command_id) {
+     case kRename:
+-      chrome::PromptToNameWindow(browser_);
++      EditCurrentSpace();
+       break;
+     case kNewWorkspace:
+       NewWorkspace();
+--- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
+@@ -15,6 +15,7 @@
+     "vertical_tab_strip_scroll_bar.h",
+     "vertical_tab_strip_segmented_control.h",
+     "vertical_tab_strip_top_container.h",
++    "wren_space_dialog.h",
+     "wren_workspace_switcher.h",
+   ]
+ 
+@@ -47,6 +48,7 @@
+     "vertical_tab_strip_scroll_bar.cc",
+     "vertical_tab_strip_segmented_control.cc",
+     "vertical_tab_strip_top_container.cc",
++    "wren_space_dialog.cc",
+     "wren_workspace_switcher.cc",
+   ]
+ 
+--- a/chrome/browser/ui/views/frame/wren_debug_snapshot.cc
++++ b/chrome/browser/ui/views/frame/wren_debug_snapshot.cc
+@@ -61,25 +61,41 @@
+       base::BindOnce(&WritePng, path, std::move(*png)));
+ }
+ 
++void SnapshotWidget(views::Widget* widget, const base::FilePath& path) {
++  if (!widget || !widget->IsVisible() || !widget->GetCompositor()) {
++    return;
++  }
++  ui::Layer* root = widget->GetCompositor()->root_layer();
++  if (!root) {
++    return;
++  }
++  auto request = std::make_unique<viz::CopyOutputRequest>(
++      viz::CopyOutputRequest::ResultFormat::RGBA,
++      viz::CopyOutputRequest::ResultDestination::kSystemMemory,
++      base::BindOnce(&OnCopyResult, path));
++  root->RequestCopyOfOutput(std::move(request));
++}
++
+ void SnapshotAllWindows(base::FilePath dir) {
+   int index = 0;
+   for (BrowserWindowInterface* browser : GetAllBrowserWindowInterfaces()) {
+     BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser);
+     views::Widget* widget = view ? view->GetWidget() : nullptr;
+-    if (!widget || !widget->IsVisible() || !widget->GetCompositor()) {
++    if (!widget || !widget->IsVisible()) {
+       continue;
+     }
+-    ui::Layer* root = widget->GetCompositor()->root_layer();
+-    if (!root) {
+-      continue;
++    const std::string name = "window-" + base::NumberToString(index++);
++    SnapshotWidget(widget, dir.AppendASCII(name + ".png"));
++    // Bubbles and panels open from this window.
++    int child = 0;
++    for (views::Widget* owned :
++         views::Widget::GetAllOwnedWidgets(widget->GetNativeView())) {
++      if (owned != widget && owned->IsVisible()) {
++        SnapshotWidget(owned, dir.AppendASCII(
++                                  name + "-popup-" +
++                                  base::NumberToString(child++) + ".png"));
++      }
+     }
+-    const base::FilePath path =
+-        dir.AppendASCII("window-" + base::NumberToString(index++) + ".png");
+-    auto request = std::make_unique<viz::CopyOutputRequest>(
+-        viz::CopyOutputRequest::ResultFormat::RGBA,
+-        viz::CopyOutputRequest::ResultDestination::kSystemMemory,
+-        base::BindOnce(&OnCopyResult, path));
+-    root->RequestCopyOfOutput(std::move(request));
+   }
+ }
+ 

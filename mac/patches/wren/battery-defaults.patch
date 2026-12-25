@@ -1,0 +1,11 @@
+--- a/components/performance_manager/user_tuning/prefs.cc
++++ b/components/performance_manager/user_tuning/prefs.cc
+@@ -38,7 +38,7 @@ void RegisterLocalStatePrefs(PrefRegistr
+       static_cast<int>(MemorySaverModeAggressiveness::kMedium));
+   registry->RegisterIntegerPref(
+       kBatterySaverModeState,
+-      static_cast<int>(BatterySaverModeState::kEnabledBelowThreshold));
++      static_cast<int>(BatterySaverModeState::kEnabledOnBattery));
+   registry->RegisterTimePref(kLastBatteryUseTimestamp, base::Time());
+   registry->RegisterBooleanPref(kDiscardRingTreatmentEnabled, true);
+   registry->RegisterBooleanPref(kTabFreezingEnabled, true);

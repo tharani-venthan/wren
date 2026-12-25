@@ -1,0 +1,1227 @@
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/wren_site_menu_view.h
+@@ -0,0 +1,116 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_WREN_SITE_MENU_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_WREN_SITE_MENU_VIEW_H_
++
++#include <map>
++#include <memory>
++
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/ui/views/page_info/page_info_navigation_handler.h"
++#include "chrome/browser/ui/views/page_info/permission_toggle_row_view_observer.h"
++#include "components/page_info/page_info.h"
++#include "components/page_info/page_info_ui.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/view.h"
++
++class BrowserWindowInterface;
++class ChromePageInfoUiDelegate;
++class PermissionToggleRowView;
++
++namespace content {
++class WebContents;
++}
++
++namespace views {
++class Label;
++class ToggleButton;
++class View;
++}  // namespace views
++
++// Wren's site menu, opened from the button at the end of the address bar (as
++// in Zen). One popover holds what would otherwise be separate toolbar icons:
++//  - quick actions: bookmark, screenshot, QR code, share
++//  - every extension, as a grid of icons that run it, plus a button to add more
++//  - this site: install as an app, tracking protection (third-party cookies)
++//    and the permissions the site uses, each with a switch
++//  - the connection state, and "more", which opens Chromium's full Page info.
++class WrenSiteMenuView : public views::View,
++                         public PageInfoUI,
++                         public PageInfoNavigationHandler,
++                         public PermissionToggleRowViewObserver {
++  METADATA_HEADER(WrenSiteMenuView, views::View)
++
++ public:
++  // Opens the menu for the active tab of `browser`, anchored to `anchor`, or
++  // closes it if it is already open.
++  static void Toggle(views::View* anchor, BrowserWindowInterface* browser);
++  static bool IsShowing();
++
++  WrenSiteMenuView(views::View* anchor,
++                   BrowserWindowInterface* browser,
++                   content::WebContents* web_contents);
++  WrenSiteMenuView(const WrenSiteMenuView&) = delete;
++  WrenSiteMenuView& operator=(const WrenSiteMenuView&) = delete;
++  ~WrenSiteMenuView() override;
++
++  // PageInfoUI:
++  void SetCookieInfo(const CookiesInfo& cookie_info) override;
++  void SetPermissionInfo(const PermissionInfoList& permission_info_list,
++                         ChosenObjectInfoList chosen_object_info_list) override;
++  void SetIdentityInfo(const IdentityInfo& identity_info) override;
++
++  // PageInfoNavigationHandler: every subpage opens in Chromium's Page info.
++  void OpenMainPage(base::OnceClosure initialized_callback) override;
++  void OpenSecurityPage() override;
++  void OpenPermissionPage(ContentSettingsType type) override;
++  void OpenCookiesPage() override;
++  void OpenNoisePage() override;
++  void OpenMerchantTrustPage() override;
++  void CloseBubble() override;
++
++  // PermissionToggleRowViewObserver:
++  void OnPermissionChanged(const PageInfo::PermissionInfo& permission) override;
++
++ private:
++  enum class PageInfoTarget { kMain, kSecurity, kCookies, kPermission };
++
++  views::View* AddSection(const std::u16string& title);
++  void AddQuickActions();
++  void AddExtensions();
++  void AddInstallRow();
++
++  // Closes this menu and runs `command` in the browser.
++  void RunCommand(int command);
++  void RunExtension(const std::string& action_id);
++  void AddExtension();
++  void OnTrackingProtectionToggled();
++
++  // Closes this menu and opens Chromium's Page info in its place.
++  void OpenPageInfo(PageInfoTarget target,
++                    ContentSettingsType type = ContentSettingsType::DEFAULT);
++
++  raw_ptr<views::View> anchor_;
++  raw_ptr<BrowserWindowInterface> browser_;
++  base::WeakPtr<content::WebContents> web_contents_;
++
++  std::unique_ptr<ChromePageInfoUiDelegate> ui_delegate_;
++  std::unique_ptr<PageInfo> presenter_;
++
++  raw_ptr<views::View> site_section_ = nullptr;
++  raw_ptr<views::View> tracking_row_ = nullptr;
++  raw_ptr<views::Label> tracking_subtitle_ = nullptr;
++  raw_ptr<views::ToggleButton> tracking_toggle_ = nullptr;
++  raw_ptr<views::View> permissions_ = nullptr;
++  raw_ptr<views::Label> no_permissions_ = nullptr;
++  std::map<ContentSettingsType, raw_ptr<PermissionToggleRowView>>
++      permission_rows_;
++  raw_ptr<views::View> connection_button_ = nullptr;
++
++  base::WeakPtrFactory<WrenSiteMenuView> weak_factory_{this};
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_WREN_SITE_MENU_VIEW_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/wren_site_menu_view.cc
+@@ -0,0 +1,741 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/location_bar/wren_site_menu_view.h"
++
++#include <algorithm>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/task/single_thread_task_runner.h"
++#include "build/build_config.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/extensions/extensions_toolbar_view_model.h"
++#include "chrome/browser/ui/page_info/chrome_page_info_delegate.h"
++#include "chrome/browser/ui/page_info/chrome_page_info_ui_delegate.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
++#include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/page_info/page_info_bubble_specification.h"
++#include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
++#include "chrome/browser/ui/views/page_info/permission_toggle_row_view.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/omnibox/browser/vector_icons.h"
++#include "components/vector_icons/vector_icons.h"
++#include "content/public/browser/navigation_controller.h"
++#include "ui/views/widget/widget_observer.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/scoped_observation.h"
++#include "extensions/common/constants.h"
++#include "content/public/common/url_constants.h"
++#include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/mojom/dialog_button.mojom.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/base/window_open_disposition.h"
++#include "ui/color/color_id.h"
++#include "ui/gfx/font.h"
++#include "ui/gfx/text_constants.h"
++#include "ui/views/animation/ink_drop.h"
++#include "ui/views/background.h"
++#include "ui/views/bubble/bubble_dialog_delegate_view.h"
++#include "ui/views/context_menu_controller.h"
++#include "ui/views/controls/button/image_button.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/button/toggle_button.h"
++#include "ui/views/controls/highlight_path_generator.h"
++#include "ui/views/controls/image_view.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/controls/separator.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/layout/box_layout_view.h"
++#include "ui/views/layout/wren_corner_cap.h"
++#include "ui/views/style/typography.h"
++#include "ui/views/vector_icons.h"
++#include "ui/views/widget/widget.h"
++#include "url/gurl.h"
++
++namespace {
++
++WrenSiteMenuView* g_showing = nullptr;
++
++// The open menu's bubble delegate and widget. Wren owns both, so they are
++// removed together when the menu closes. If the delegate outlived its widget it
++// would keep following the browser window's theme and crash on the next theme
++// change.
++class OpenMenu : public views::WidgetObserver {
++ public:
++  OpenMenu(std::unique_ptr<views::BubbleDialogDelegate> delegate,
++           std::unique_ptr<views::Widget> widget)
++      : delegate_(std::move(delegate)), widget_(std::move(widget)) {
++    observation_.Observe(widget_.get());
++  }
++  ~OpenMenu() override {
++    observation_.Reset();
++    widget_.reset();
++    delegate_.reset();
++  }
++  views::Widget* widget() { return widget_.get(); }
++
++  // views::WidgetObserver: the browser window closed under the menu.
++  void OnWidgetDestroying(views::Widget* widget) override;
++
++ private:
++  std::unique_ptr<views::BubbleDialogDelegate> delegate_;
++  std::unique_ptr<views::Widget> widget_;
++  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
++      this};
++};
++
++OpenMenu* g_open_menu = nullptr;
++// Counts menus opened, so a removal queued for one menu never hits a later one.
++int g_open_menu_id = 0;
++
++void DestroyOpenMenu() {
++  delete std::exchange(g_open_menu, nullptr);
++}
++
++// Removes the open menu on the next turn of the message loop. Used when the
++// close starts inside the menu (a button in it, Esc, a click outside), where
++// deleting it straight away would pull it out from under the code running.
++void DestroyOpenMenuSoon() {
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](int id) {
++                       if (g_open_menu && g_open_menu_id == id) {
++                         DestroyOpenMenu();
++                       }
++                     },
++                     g_open_menu_id));
++}
++
++void OpenMenu::OnWidgetDestroying(views::Widget* widget) {
++  observation_.Reset();
++  DestroyOpenMenuSoon();
++}
++
++constexpr int kMenuWidth = 320;
++constexpr int kOuterPadding = 12;
++constexpr int kSectionGap = 14;
++constexpr int kQuickActionHeight = 44;
++constexpr int kQuickActionGap = 8;
++constexpr int kTileSize = 44;
++constexpr int kTileGap = 8;
++constexpr int kTilesPerRow = 6;
++constexpr int kIconSize = 18;
++constexpr int kExtensionIconSize = 24;
++constexpr int kRowIconCircle = 32;
++constexpr int kCornerRadius = 10;
++
++constexpr char16_t kWebStoreUrl[] = u"https://chromewebstore.google.com/";
++
++// A square-ish button with an icon on a soft grey fill, as in Zen's row of
++// quick actions and grid of extensions.
++std::unique_ptr<views::ImageButton> MakeTile(
++    views::Button::PressedCallback callback,
++    const ui::ImageModel& image,
++    const std::u16string& tooltip,
++    const gfx::Size& size) {
++  auto button = std::make_unique<views::ImageButton>(std::move(callback));
++  button->SetImageModel(views::Button::STATE_NORMAL, image);
++  button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
++  button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
++  button->SetPreferredSize(size);
++  button->SetTooltipText(tooltip);
++  button->GetViewAccessibility().SetName(tooltip);
++  const int radius = views::WrenCapCornerRadius(kCornerRadius);
++  button->SetBackground(
++      views::CreateRoundedRectBackground(ui::kColorSysNeutralContainer, radius));
++  views::InstallRoundRectHighlightPathGenerator(button.get(), gfx::Insets(),
++                                                radius);
++  views::InkDrop::Get(button.get())->SetMode(views::InkDropHost::InkDropMode::ON);
++  views::InkDrop::Get(button.get())
++      ->SetBaseColor(ui::kColorSysStateHoverOnSubtle);
++  button->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
++  return button;
++}
++
++ui::ImageModel Icon(const gfx::VectorIcon& icon,
++                    ui::ColorId color = ui::kColorSysOnSurface,
++                    int size = kIconSize) {
++  return ui::ImageModel::FromVectorIcon(icon, color, size);
++}
++
++// A row with an icon in a circle, a title and a subtitle, and an optional
++// control at the end (the "Settings" rows in Zen's menu).
++class SiteRow : public views::View {
++  METADATA_HEADER(SiteRow, views::View)
++
++ public:
++  SiteRow(const gfx::VectorIcon& icon,
++          const std::u16string& title,
++          const std::u16string& subtitle) {
++    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(4, 0),
++        10));
++    layout->set_cross_axis_alignment(
++        views::BoxLayout::CrossAxisAlignment::kCenter);
++
++    auto* circle = AddChildView(std::make_unique<views::ImageView>(
++        Icon(icon, ui::kColorSysOnSurface, 16)));
++    circle->SetPreferredSize(gfx::Size(kRowIconCircle, kRowIconCircle));
++    circle->SetBackground(views::CreateRoundedRectBackground(
++        ui::kColorSysNeutralContainer, kRowIconCircle / 2));
++
++    auto* texts = AddChildView(std::make_unique<views::BoxLayoutView>());
++    texts->SetOrientation(views::BoxLayout::Orientation::kVertical);
++    layout->SetFlexForView(texts, 1);
++    title_ = texts->AddChildView(std::make_unique<views::Label>(
++        title, views::style::CONTEXT_DIALOG_BODY_TEXT,
++        views::style::STYLE_BODY_3_MEDIUM));
++    title_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    subtitle_ = texts->AddChildView(std::make_unique<views::Label>(
++        subtitle, views::style::CONTEXT_DIALOG_BODY_TEXT,
++        views::style::STYLE_SECONDARY));
++    subtitle_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    subtitle_->SetVisible(!subtitle.empty());
++  }
++
++  views::Label* subtitle() { return subtitle_; }
++
++ private:
++  raw_ptr<views::Label> title_ = nullptr;
++  raw_ptr<views::Label> subtitle_ = nullptr;
++};
++
++BEGIN_METADATA(SiteRow)
++END_METADATA
++
++// One extension in the grid: click runs it, right-click shows its menu.
++class ExtensionTile : public views::ImageButton,
++                      public views::ContextMenuController {
++  METADATA_HEADER(ExtensionTile, views::ImageButton)
++
++ public:
++  ExtensionTile(PressedCallback callback, ToolbarActionViewModel* model)
++      : views::ImageButton(std::move(callback)), model_(model) {
++    set_context_menu_controller(this);
++  }
++
++ private:
++  // views::ContextMenuController:
++  void ShowContextMenuForViewImpl(
++      views::View* source,
++      const gfx::Point& point,
++      ui::mojom::MenuSourceType source_type) override {
++    ui::MenuModel* menu = model_->GetContextMenu(
++        extensions::ExtensionContextMenuModel::ContextMenuSource::kMenuItem);
++    if (!menu) {
++      return;
++    }
++    menu_runner_ = std::make_unique<views::MenuRunner>(
++        menu, views::MenuRunner::HAS_MNEMONICS |
++                  views::MenuRunner::CONTEXT_MENU);
++    menu_runner_->RunMenuAt(GetWidget(), nullptr,
++                            gfx::Rect(point, gfx::Size()),
++                            views::MenuAnchorPosition::kTopLeft, source_type);
++  }
++
++  raw_ptr<ToolbarActionViewModel> model_;
++  std::unique_ptr<views::MenuRunner> menu_runner_;
++};
++
++BEGIN_METADATA(ExtensionTile)
++END_METADATA
++
++ExtensionsToolbarDesktop* GetExtensionsToolbar(
++    BrowserWindowInterface* browser) {
++  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
++  if (!browser_view || !browser_view->toolbar()) {
++    return nullptr;
++  }
++  return browser_view->toolbar()->wren_extensions_container();
++}
++
++bool IsSecure(const PageInfoUI::IdentityInfo& info) {
++  if (info.identity_status == PageInfo::SITE_IDENTITY_STATUS_INTERNAL_PAGE ||
++      info.connection_status == PageInfo::SITE_CONNECTION_STATUS_INTERNAL_PAGE) {
++    return true;
++  }
++  const bool identity_ok =
++      info.identity_status == PageInfo::SITE_IDENTITY_STATUS_CERT ||
++      info.identity_status == PageInfo::SITE_IDENTITY_STATUS_EV_CERT ||
++      info.identity_status == PageInfo::SITE_IDENTITY_STATUS_1QWAC_CERT ||
++      info.identity_status == PageInfo::SITE_IDENTITY_STATUS_ISOLATED_WEB_APP;
++  return identity_ok &&
++         info.connection_status == PageInfo::SITE_CONNECTION_STATUS_ENCRYPTED;
++}
++
++}  // namespace
++
++// static
++void WrenSiteMenuView::Toggle(views::View* anchor,
++                              BrowserWindowInterface* browser) {
++  if (g_open_menu) {
++    DestroyOpenMenu();
++    return;
++  }
++  content::WebContents* web_contents =
++      browser ? browser->GetTabStripModel()->GetActiveWebContents() : nullptr;
++  if (!web_contents) {
++    return;
++  }
++  // Autosize, so the bubble grows as Page info fills in the site section.
++  auto delegate = std::make_unique<views::BubbleDialogDelegate>(
++      anchor, views::BubbleBorder::TOP_RIGHT, views::BubbleBorder::DIALOG_SHADOW,
++      /*autosize=*/true);
++  delegate->SetShowTitle(false);
++  delegate->SetShowCloseButton(false);
++  delegate->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
++  delegate->set_close_on_deactivate(true);
++  delegate->set_margins(gfx::Insets(kOuterPadding));
++  delegate->set_fixed_width(kMenuWidth);
++  delegate->SetAccessibleTitle(u"Site menu");
++  delegate->SetContentsView(
++      std::make_unique<WrenSiteMenuView>(anchor, browser, web_contents));
++  // Any close hides the menu at once and removes it just after.
++  std::unique_ptr<views::Widget> widget =
++      views::BubbleDialogDelegate::CreateBubble(
++          delegate.get(), base::BindOnce([](views::Widget::ClosedReason) {
++            if (g_open_menu) {
++              g_open_menu->widget()->Hide();
++              DestroyOpenMenuSoon();
++            }
++          }));
++  ++g_open_menu_id;
++  g_open_menu = new OpenMenu(std::move(delegate), std::move(widget));
++  g_open_menu->widget()->Show();
++}
++
++// static
++bool WrenSiteMenuView::IsShowing() {
++  return g_showing != nullptr;
++}
++
++WrenSiteMenuView::WrenSiteMenuView(views::View* anchor,
++                                   BrowserWindowInterface* browser,
++                                   content::WebContents* web_contents)
++    : anchor_(anchor),
++      browser_(browser),
++      web_contents_(web_contents->GetWeakPtr()) {
++  g_showing = this;
++  SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kVertical, gfx::Insets(), kSectionGap));
++
++  AddQuickActions();
++  AddExtensions();
++
++  site_section_ = AddSection(u"This site");
++  AddInstallRow();
++
++  // Tracking protection: Chromium's third-party cookie switch for this site.
++  auto tracking = std::make_unique<SiteRow>(
++      vector_icons::kCookieIcon, u"Tracking protection", std::u16string());
++  tracking_subtitle_ = tracking->subtitle();
++  tracking_toggle_ = tracking->AddChildView(
++      std::make_unique<views::ToggleButton>(base::BindRepeating(
++          &WrenSiteMenuView::OnTrackingProtectionToggled,
++          base::Unretained(this))));
++  tracking_toggle_->GetViewAccessibility().SetName(u"Tracking protection");
++  tracking_row_ = site_section_->AddChildView(std::move(tracking));
++  tracking_row_->SetVisible(false);
++
++  permissions_ = site_section_->AddChildView(std::make_unique<views::View>());
++  permissions_->SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kVertical));
++  no_permissions_ = site_section_->AddChildView(std::make_unique<views::Label>(
++      u"This site hasn't asked for any permissions.",
++      views::style::CONTEXT_DIALOG_BODY_TEXT, views::style::STYLE_SECONDARY));
++  no_permissions_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++  no_permissions_->SetMultiLine(true);
++
++  // Footer: the connection, and "more" for Chromium's full Page info.
++  AddChildView(std::make_unique<views::Separator>());
++  auto* footer = AddChildView(std::make_unique<views::BoxLayoutView>());
++  footer->SetOrientation(views::BoxLayout::Orientation::kHorizontal);
++  footer->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
++  auto connection = std::make_unique<views::LabelButton>(
++      base::BindRepeating(&WrenSiteMenuView::OpenPageInfo,
++                          base::Unretained(this), PageInfoTarget::kSecurity,
++                          ContentSettingsType::DEFAULT),
++      u"Secure");
++  connection->SetImageModel(views::Button::STATE_NORMAL,
++                            Icon(vector_icons::kLockIcon));
++  connection->SetImageLabelSpacing(6);
++  connection->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(6, 10)));
++  connection->SetBackground(views::CreateRoundedRectBackground(
++      ui::kColorSysNeutralContainer, views::WrenCapCornerRadius(kCornerRadius)));
++  connection->SetTooltipText(u"Connection details");
++  connection_button_ = footer->AddChildView(std::move(connection));
++  auto* spacer = footer->AddChildView(std::make_unique<views::View>());
++  footer->SetFlexForView(spacer, 1);
++  auto more = MakeTile(
++      base::BindRepeating(&WrenSiteMenuView::OpenPageInfo,
++                          base::Unretained(this), PageInfoTarget::kMain,
++                          ContentSettingsType::DEFAULT),
++      Icon(views::kMoreHorizIcon), u"All site settings",
++      gfx::Size(kRowIconCircle, kRowIconCircle));
++  more->SetBackground(views::CreateRoundedRectBackground(
++      ui::kColorSysNeutralContainer, kRowIconCircle / 2));
++  footer->AddChildView(std::move(more));
++
++  // Page info fills in the site section through the PageInfoUI calls.
++  const GURL url =
++      web_contents->GetController().GetVisibleEntry()
++          ? web_contents->GetController().GetVisibleEntry()->GetVirtualURL()
++          : web_contents->GetLastCommittedURL();
++  // Page info does not handle Wren's own pages (Settings, New tab,
++  // Extensions, view-source); it stops the browser on them. Those pages have
++  // no site settings, so leave the site section and connection badge out.
++  if (url.SchemeIs(content::kChromeUIScheme) ||
++      url.SchemeIs(content::kChromeDevToolsScheme) ||
++      url.SchemeIs(content::kViewSourceScheme) ||
++      url.SchemeIs(extensions::kExtensionScheme) ||
++      (url.SchemeIs(url::kAboutScheme) && !url.IsAboutBlank()) ||
++      url.is_empty()) {
++    site_section_->SetVisible(false);
++    connection_button_->SetVisible(false);
++    return;
++  }
++  ui_delegate_ = std::make_unique<ChromePageInfoUiDelegate>(web_contents, url);
++  presenter_ = std::make_unique<PageInfo>(
++      std::make_unique<ChromePageInfoDelegate>(web_contents), web_contents,
++      url);
++  presenter_->InitializeUiState(this, base::DoNothing());
++}
++
++WrenSiteMenuView::~WrenSiteMenuView() {
++  if (g_showing == this) {
++    g_showing = nullptr;
++  }
++  // Rows point at the presenter and delegate; remove them first.
++  permission_rows_.clear();
++  RemoveAllChildViews();
++  if (presenter_ && web_contents_) {
++    presenter_->OnUIClosing(nullptr);
++  }
++  presenter_.reset();
++}
++
++views::View* WrenSiteMenuView::AddSection(const std::u16string& title) {
++  auto* section = AddChildView(std::make_unique<views::BoxLayoutView>());
++  section->SetOrientation(views::BoxLayout::Orientation::kVertical);
++  section->SetBetweenChildSpacing(8);
++  auto* label = section->AddChildView(std::make_unique<views::Label>(
++      title, views::style::CONTEXT_DIALOG_BODY_TEXT,
++      views::style::STYLE_HEADLINE_5));
++  label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++  return section;
++}
++
++void WrenSiteMenuView::AddQuickActions() {
++  auto* row = AddChildView(std::make_unique<views::BoxLayoutView>());
++  row->SetOrientation(views::BoxLayout::Orientation::kHorizontal);
++  row->SetBetweenChildSpacing(kQuickActionGap);
++  const int width =
++      (kMenuWidth - 2 * kOuterPadding - 3 * kQuickActionGap) / 4;
++
++  bool bookmarked = false;
++  if (web_contents_) {
++    if (auto* model = BookmarkModelFactory::GetForBrowserContext(
++            browser_->GetProfile())) {
++      bookmarked = model->IsBookmarked(web_contents_->GetLastCommittedURL());
++    }
++  }
++  struct Action {
++    int command;
++    raw_ptr<const gfx::VectorIcon> icon;
++    std::u16string tooltip;
++  };
++  const Action actions[] = {
++      {IDC_BOOKMARK_THIS_TAB,
++       bookmarked ? &omnibox::kStarFilledIcon : &omnibox::kStarIcon,
++       bookmarked ? u"Edit bookmark" : u"Bookmark this page"},
++      {IDC_SHARING_HUB_SCREENSHOT, &kScreenshotRegionIcon, u"Screenshot"},
++      {IDC_QRCODE_GENERATOR, &kQrCodeIcon, u"QR code"},
++#if BUILDFLAG(IS_MAC)
++      {IDC_SHARING_HUB, &omnibox::kIosShareIcon, u"Share"},
++#else
++      {IDC_SHARING_HUB, &omnibox::kShareIcon, u"Share"},
++#endif
++  };
++  for (const Action& action : actions) {
++    auto tile = MakeTile(base::BindRepeating(&WrenSiteMenuView::RunCommand,
++                                             base::Unretained(this),
++                                             action.command),
++                         Icon(*action.icon), action.tooltip,
++                         gfx::Size(width, kQuickActionHeight));
++    tile->SetEnabled(chrome::IsCommandEnabled(browser_, action.command));
++    row->AddChildView(std::move(tile));
++  }
++}
++
++void WrenSiteMenuView::AddExtensions() {
++  views::View* section = AddSection(u"Extensions");
++  ExtensionsToolbarDesktop* toolbar = GetExtensionsToolbar(browser_);
++  ExtensionsToolbarViewModel* model =
++      toolbar ? toolbar->GetToolbarViewModel() : nullptr;
++
++  // Pinned extensions first, in their pinned order, then the rest by name.
++  std::vector<ToolbarActionsModel::ActionId> ids;
++  if (model) {
++    ids = model->GetPinnedActionIds();
++    std::vector<ToolbarActionsModel::ActionId> rest;
++    for (const auto& id : model->GetAllActionIds()) {
++      if (!std::ranges::contains(ids, id)) {
++        rest.push_back(id);
++      }
++    }
++    std::ranges::sort(rest, [model](const auto& a, const auto& b) {
++      ToolbarActionViewModel* ma = model->GetActionModelForId(a);
++      ToolbarActionViewModel* mb = model->GetActionModelForId(b);
++      return (ma ? ma->GetActionName() : std::u16string()) <
++             (mb ? mb->GetActionName() : std::u16string());
++    });
++    ids.insert(ids.end(), rest.begin(), rest.end());
++  }
++
++  views::BoxLayoutView* row = nullptr;
++  int in_row = kTilesPerRow;
++  auto next_slot = [&]() -> views::BoxLayoutView* {
++    if (in_row == kTilesPerRow) {
++      row = section->AddChildView(std::make_unique<views::BoxLayoutView>());
++      row->SetOrientation(views::BoxLayout::Orientation::kHorizontal);
++      row->SetBetweenChildSpacing(kTileGap);
++      in_row = 0;
++    }
++    ++in_row;
++    return row;
++  };
++
++  for (const auto& id : ids) {
++    ToolbarActionViewModel* action = model->GetActionModelForId(id);
++    if (!action) {
++      continue;
++    }
++    auto tile = std::make_unique<ExtensionTile>(
++        base::BindRepeating(&WrenSiteMenuView::RunExtension,
++                            base::Unretained(this), id),
++        action);
++    tile->SetImageModel(
++        views::Button::STATE_NORMAL,
++        action->GetIcon(web_contents_.get(),
++                        gfx::Size(kExtensionIconSize, kExtensionIconSize)));
++    tile->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
++    tile->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
++    tile->SetPreferredSize(gfx::Size(kTileSize, kTileSize));
++    tile->SetTooltipText(action->GetActionName());
++    tile->GetViewAccessibility().SetName(action->GetActionName());
++    const int radius = views::WrenCapCornerRadius(kCornerRadius);
++    tile->SetBackground(views::CreateRoundedRectBackground(
++        ui::kColorSysNeutralContainer, radius));
++    views::InstallRoundRectHighlightPathGenerator(tile.get(), gfx::Insets(),
++                                                  radius);
++    views::InkDrop::Get(tile.get())
++        ->SetMode(views::InkDropHost::InkDropMode::ON);
++    tile->SetEnabled(action->IsEnabled(web_contents_.get()));
++    next_slot()->AddChildView(std::move(tile));
++  }
++
++  next_slot()->AddChildView(MakeTile(
++      base::BindRepeating(&WrenSiteMenuView::AddExtension,
++                          base::Unretained(this)),
++      Icon(kAddIcon), u"Add extensions", gfx::Size(kTileSize, kTileSize)));
++}
++
++void WrenSiteMenuView::AddInstallRow() {
++  if (!chrome::IsCommandEnabled(browser_, IDC_INSTALL_PWA)) {
++    return;
++  }
++  auto row = std::make_unique<views::LabelButton>(
++      base::BindRepeating(&WrenSiteMenuView::RunCommand, base::Unretained(this),
++                          IDC_INSTALL_PWA),
++      u"Install as an app");
++  row->SetImageModel(views::Button::STATE_NORMAL,
++                     Icon(vector_icons::kInstallDesktopIcon));
++  row->SetImageLabelSpacing(10);
++  row->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(6, 8)));
++  row->SetBackground(views::CreateRoundedRectBackground(
++      ui::kColorSysNeutralContainer, views::WrenCapCornerRadius(kCornerRadius)));
++  row->SetTooltipText(u"Open this site in its own window, like an app");
++  site_section_->AddChildView(std::move(row));
++}
++
++void WrenSiteMenuView::RunCommand(int command) {
++  BrowserWindowInterface* browser = browser_;
++  GetWidget()->Close();
++  // Run after this menu has gone, so the command's own bubble isn't closed
++  // with it.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](BrowserWindowInterface* browser, int command) {
++                       chrome::ExecuteCommand(browser, command);
++                     },
++                     browser, command));
++}
++
++void WrenSiteMenuView::RunExtension(const std::string& action_id) {
++  BrowserWindowInterface* browser = browser_;
++  GetWidget()->Close();
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(
++          [](BrowserWindowInterface* browser, const std::string& action_id) {
++            ExtensionsToolbarDesktop* toolbar = GetExtensionsToolbar(browser);
++            if (!toolbar || !toolbar->GetToolbarViewModel()) {
++              return;
++            }
++            if (ToolbarActionViewModel* action =
++                    toolbar->GetToolbarViewModel()->GetActionModelForId(
++                        action_id)) {
++              action->ExecuteUserAction(
++                  ToolbarActionViewModel::InvocationSource::kMenuEntry);
++            }
++          },
++          browser, action_id));
++}
++
++void WrenSiteMenuView::AddExtension() {
++  BrowserWindowInterface* browser = browser_;
++  GetWidget()->Close();
++  browser->OpenGURL(GURL(kWebStoreUrl),
++                    WindowOpenDisposition::kNewForegroundTab);
++}
++
++void WrenSiteMenuView::OnTrackingProtectionToggled() {
++  if (presenter_) {
++    presenter_->OnThirdPartyToggleClicked(tracking_toggle_->GetIsOn());
++  }
++}
++
++void WrenSiteMenuView::OpenPageInfo(PageInfoTarget target,
++                                    ContentSettingsType type) {
++  views::View* anchor = anchor_;
++  base::WeakPtr<content::WebContents> web_contents = web_contents_;
++  GetWidget()->Close();
++  if (!web_contents || !anchor->GetWidget()) {
++    return;
++  }
++  content::NavigationEntry* entry =
++      web_contents->GetController().GetVisibleEntry();
++  if (!entry || entry->IsInitialEntry()) {
++    return;
++  }
++  PageInfoBubbleSpecification::Builder builder(
++      views::BubbleAnchor(anchor), anchor->GetWidget()->GetNativeWindow(),
++      web_contents.get(), entry->GetVirtualURL());
++  if (target == PageInfoTarget::kPermission) {
++    builder.ShowPermissionPage(type);
++  }
++  auto* bubble = static_cast<PageInfoBubbleView*>(
++      PageInfoBubbleView::CreatePageInfoBubble(builder.Build()));
++  bubble->GetWidget()->Show();
++  if (target == PageInfoTarget::kSecurity) {
++    bubble->OpenSecurityPage();
++  } else if (target == PageInfoTarget::kCookies) {
++    bubble->OpenCookiesPage();
++  }
++}
++
++void WrenSiteMenuView::SetCookieInfo(const CookiesInfo& cookie_info) {
++  const bool visible = cookie_info.controls_state != CookieControlsState::kHidden;
++  tracking_row_->SetVisible(visible);
++  if (visible) {
++    const bool blocked =
++        cookie_info.controls_state == CookieControlsState::kBlocked3pc;
++    tracking_toggle_->SetIsOn(blocked);
++    tracking_subtitle_->SetText(blocked ? u"On: third-party cookies blocked"
++                                        : u"Off for this site");
++    tracking_subtitle_->SetVisible(true);
++    tracking_toggle_->SetEnabled(cookie_info.enforcement ==
++                                 CookieControlsEnforcement::kNoEnforcement);
++  }
++  no_permissions_->SetVisible(permission_rows_.empty() &&
++                              !tracking_row_->GetVisible());
++  PreferredSizeChanged();
++}
++
++void WrenSiteMenuView::SetPermissionInfo(
++    const PermissionInfoList& permission_info_list,
++    ChosenObjectInfoList chosen_object_info_list) {
++  for (const auto& permission : permission_info_list) {
++    auto it = permission_rows_.find(permission.type);
++    if (it != permission_rows_.end()) {
++      it->second->UpdatePermission(permission);
++      continue;
++    }
++    auto* row = permissions_->AddChildView(
++        std::make_unique<PermissionToggleRowView>(ui_delegate_.get(), this,
++                                                  permission, false));
++    row->AddObserver(this);
++    permission_rows_.emplace(permission.type, row);
++  }
++  no_permissions_->SetVisible(permission_rows_.empty() &&
++                              !tracking_row_->GetVisible());
++  PreferredSizeChanged();
++}
++
++void WrenSiteMenuView::SetIdentityInfo(const IdentityInfo& identity_info) {
++  const bool secure = IsSecure(identity_info);
++  auto* button = static_cast<views::LabelButton*>(connection_button_.get());
++  button->SetText(secure ? u"Secure" : u"Not secure");
++  button->SetImageModel(
++      views::Button::STATE_NORMAL,
++      secure ? Icon(vector_icons::kLockIcon)
++             : Icon(vector_icons::kNotSecureWarningOldIcon, ui::kColorSysError));
++}
++
++void WrenSiteMenuView::OpenMainPage(base::OnceClosure initialized_callback) {
++  OpenPageInfo(PageInfoTarget::kMain);
++  std::move(initialized_callback).Run();
++}
++
++void WrenSiteMenuView::OpenSecurityPage() {
++  OpenPageInfo(PageInfoTarget::kSecurity);
++}
++
++void WrenSiteMenuView::OpenPermissionPage(ContentSettingsType type) {
++  OpenPageInfo(PageInfoTarget::kPermission, type);
++}
++
++void WrenSiteMenuView::OpenCookiesPage() {
++  OpenPageInfo(PageInfoTarget::kCookies);
++}
++
++void WrenSiteMenuView::OpenNoisePage() {
++  OpenPageInfo(PageInfoTarget::kMain);
++}
++
++void WrenSiteMenuView::OpenMerchantTrustPage() {
++  OpenPageInfo(PageInfoTarget::kMain);
++}
++
++void WrenSiteMenuView::CloseBubble() {
++  GetWidget()->Close();
++}
++
++void WrenSiteMenuView::OnPermissionChanged(
++    const PageInfo::PermissionInfo& permission) {
++  if (presenter_) {
++    presenter_->OnSitePermissionChanged(permission.type, permission.setting,
++                                        permission.requesting_origin,
++                                        permission.is_one_time);
++  }
++  PreferredSizeChanged();
++}
++
++BEGIN_METADATA(WrenSiteMenuView)
++END_METADATA
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -34,6 +34,7 @@
+ #include "third_party/skia/include/core/SkColor.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/base/mojom/menu_source_type.mojom-forward.h"
++#include "base/timer/timer.h"
+ #include "ui/base/pointer/touch_ui_controller.h"
+ #include "ui/gfx/animation/slide_animation.h"
+ #include "ui/gfx/color_palette.h"
+@@ -380,6 +381,15 @@
+ 
+   // Updates the color of the icon for the "clear all" button.
+   void RefreshClearAllButtonIcon();
++
++  // Wren: the copy-link and site-menu buttons at the end of the address bar
++  // (as in Zen). They show while the address isn't being edited.
++  void CreateWrenButtons();
++  void UpdateWrenButtons();
++  bool ShouldShowWrenButtons() const;
++  void OnWrenCopyLinkPressed();
++  void OnWrenSiteMenuPressed();
++  void RefreshWrenButtonIcons();
+ 
+   // Returns true if a keyword is selected in the model.
+   bool ShouldShowKeywordBubble() const;
+@@ -615,6 +625,12 @@
+   // user to clear all text.
+   raw_ptr<views::ImageButton> clear_all_button_ = nullptr;
+ 
++  // Wren: see CreateWrenButtons().
++  raw_ptr<views::ImageButton> wren_copy_link_button_ = nullptr;
++  raw_ptr<views::ImageButton> wren_site_menu_button_ = nullptr;
++  bool wren_link_copied_ = false;
++  base::OneShotTimer wren_link_copied_timer_;
++
+   // A label to show the AI Mode hint text.
+   raw_ptr<views::Label> ai_mode_hint_label_ = nullptr;
+ 
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -34,6 +34,9 @@
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/browser_actions.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/views/location_bar/wren_site_menu_view.h"
++#include "components/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -539,6 +542,7 @@
+       l10n_util::GetStringUTF16(IDS_OMNIBOX_CLEAR_ALL));
+   clear_all_button_ = AddChildView(std::move(clear_all_button));
+   RefreshClearAllButtonIcon();
++  CreateWrenButtons();
+ 
+   auto ai_mode_hint_label = std::make_unique<views::Label>(
+       std::u16string(), CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
+@@ -932,7 +936,8 @@
+     leading_decorations.AddDecoration(
+         vertical_padding, location_height, false, kLeadingDecorationMaxFraction,
+         leading_intra_padding, icon_left, location_icon_view_);
+-  } else if (!ShouldChipOverrideLocationIcon()) {
++  } else if (!ShouldChipOverrideLocationIcon() &&
++             !(wren_site_menu_button_ && wren_site_menu_button_->GetVisible())) {
+     location_icon_view_->SetVisible(true);
+     leading_decorations.AddDecoration(vertical_padding, location_height, false,
+                                       0, leading_intra_padding, icon_left,
+@@ -940,6 +945,12 @@
+   } else {
+     location_icon_view_->SetVisible(false);
+   }
++  // Wren: with no icon before it, the address starts at the icon's place.
++  const bool wren_no_leading_icon =
++      !location_icon_view_->GetVisible() && !ShouldShowKeywordBubble() &&
++      !show_overriding_permission_chip &&
++      !(extension_debugger_warning_view_ &&
++        extension_debugger_warning_view_->GetVisible());
+ 
+   auto add_trailing_decoration = [&](View* view, int intra_item_padding,
+                                      int edge_padding) {
+@@ -949,6 +960,14 @@
+           /*max_fraction=*/0, intra_item_padding, edge_padding, view);
+     }
+   };
++
++  // Wren: the site menu sits at the very end, the copy-link button before it.
++  if (wren_site_menu_button_) {
++    add_trailing_decoration(wren_site_menu_button_, /*intra_item_padding=*/0,
++                            /*edge_padding=*/trailing_decorations_edge_padding);
++    add_trailing_decoration(wren_copy_link_button_, /*intra_item_padding=*/2,
++                            /*edge_padding=*/trailing_decorations_edge_padding);
++  }
+ 
+   if (features::IsPageActionsElevatedToolbarEnabled()) {
+     if (page_action_container_ && page_action_container_->GetVisible()) {
+@@ -1021,6 +1040,9 @@
+                             location_height);
+   leading_decorations.LayoutPass3(&location_bounds, &available_width);
+   trailing_decorations.LayoutPass3(&location_bounds, &available_width);
++  if (wren_no_leading_icon) {
++    location_bounds.Inset(gfx::Insets::TLBR(0, icon_left, 0, 0));
++  }
+ 
+   // |omnibox_view_| has an opaque background, so ensure it doesn't paint atop
+   // the rounded ends.
+@@ -1634,8 +1656,97 @@
+        kColorLocationBarClearAllButtonIconDisabled});
+   clear_all_button_->SetBorder(views::CreateEmptyBorder(
+       GetLayoutInsets(LOCATION_BAR_ICON_INTERIOR_PADDING)));
++}
++
++void LocationBarView::CreateWrenButtons() {
++  if (!browser_ || browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++    return;
++  }
++  auto make = [this](views::Button::PressedCallback callback,
++                     const std::u16string& tooltip) {
++    auto button = views::CreateVectorImageButton(std::move(callback));
++    button->SetTooltipText(tooltip);
++    button->GetViewAccessibility().SetName(tooltip);
++    button->SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
++    button->SetBorder(views::CreateEmptyBorder(
++        GetLayoutInsets(LOCATION_BAR_ICON_INTERIOR_PADDING)));
++    return AddChildView(std::move(button));
++  };
++  wren_copy_link_button_ =
++      make(base::BindRepeating(&LocationBarView::OnWrenCopyLinkPressed,
++                               base::Unretained(this)),
++           u"Copy link");
++  wren_site_menu_button_ =
++      make(base::BindRepeating(&LocationBarView::OnWrenSiteMenuPressed,
++                               base::Unretained(this)),
++           u"Site menu: extensions, permissions and more");
++  wren_site_menu_button_->SetProperty(views::kElementIdentifierKey,
++                                      kWrenSiteMenuButtonElementId);
++  RefreshWrenButtonIcons();
++  UpdateWrenButtons();
++}
++
++bool LocationBarView::ShouldShowWrenButtons() const {
++  if (!wren_site_menu_button_ || !omnibox_view_) {
++    return false;
++  }
++  return !GetOmniboxController()->edit_model()->user_input_in_progress();
++}
++
++void LocationBarView::UpdateWrenButtons() {
++  if (!wren_site_menu_button_) {
++    return;
++  }
++  const bool show = ShouldShowWrenButtons();
++  wren_site_menu_button_->SetVisible(show);
++  // A link is worth copying only for pages with an address of their own.
++  content::WebContents* contents = GetWebContents();
++  const GURL url = contents ? contents->GetVisibleURL() : GURL();
++  wren_copy_link_button_->SetVisible(
++      show && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile()));
++}
++
++void LocationBarView::RefreshWrenButtonIcons() {
++  if (!wren_site_menu_button_) {
++    return;
++  }
++  const int size =
++      GetLayoutConstant(LayoutConstant::kLocationBarTrailingIconSize);
++  SetImageFromVectorIconWithColor(
++      wren_copy_link_button_,
++      wren_link_copied_ ? kCheckIcon : vector_icons::kLinkIcon, size,
++      {kColorLocationBarClearAllButtonIcon,
++       kColorLocationBarClearAllButtonIconDisabled});
++  SetImageFromVectorIconWithColor(
++      wren_site_menu_button_, vector_icons::kTuneIcon, size,
++      {kColorLocationBarClearAllButtonIcon,
++       kColorLocationBarClearAllButtonIconDisabled});
+ }
+ 
++void LocationBarView::OnWrenCopyLinkPressed() {
++  if (!browser_) {
++    return;
++  }
++  chrome::ExecuteCommand(browser_, IDC_COPY_URL);
++  // A tick for a moment, so the click visibly did something.
++  wren_link_copied_ = true;
++  RefreshWrenButtonIcons();
++  wren_copy_link_button_->SetTooltipText(u"Link copied");
++  wren_link_copied_timer_.Start(
++      FROM_HERE, base::Milliseconds(1500),
++      base::BindOnce(
++          [](LocationBarView* view) {
++            view->wren_link_copied_ = false;
++            view->RefreshWrenButtonIcons();
++            view->wren_copy_link_button_->SetTooltipText(u"Copy link");
++          },
++          base::Unretained(this)));
++}
++
++void LocationBarView::OnWrenSiteMenuPressed() {
++  WrenSiteMenuView::Toggle(wren_site_menu_button_, browser_);
++}
++
+ bool LocationBarView::ShouldShowKeywordBubble() const {
+   return GetOmniboxController()->edit_model()->is_keyword_selected();
+ }
+@@ -2189,6 +2300,7 @@
+       GetOmniboxController()->edit_model()->user_input_in_progress() &&
+       !omnibox_view_->GetText().empty() &&
+       IsVirtualKeyboardVisible(GetWidget()));
++  UpdateWrenButtons();
+ 
+   InvalidateLayout();
+   SchedulePaint();
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -98,6 +98,8 @@
+       "location_icon_state_helper.cc",
+       "location_icon_view.cc",
+       "omnibox_chip_button.cc",
++      "wren_site_menu_view.cc",
++      "wren_site_menu_view.h",
+       "omnibox_popup_file_selector.cc",
+       "record_replay_page_action_controller.cc",
+       "selected_keyword_view.cc",
+@@ -116,6 +118,9 @@
+       "//chrome/browser/actor/ui",
+       "//chrome/browser/autocomplete",
+       "//chrome/browser/autocomplete:aim_eligibility_service",
++      "//chrome/browser/bookmarks",
++      "//chrome/browser/ui/views/extensions:extensions_toolbar_desktop",
++      "//components/bookmarks/browser",
+       "//chrome/browser/contextual_search",
+       "//chrome/browser/contextual_tasks:ui",
+       "//chrome/browser/extensions",
+--- a/chrome/browser/ui/views/page_action/page_action_view.cc
++++ b/chrome/browser/ui/views/page_action/page_action_view.cc
+@@ -327,6 +327,12 @@
+ }
+ 
+ void PageActionView::SetVisible(bool visible) {
++  // Wren: bookmarking and installing live in the site menu instead.
++  if (action_item_ &&
++      (GetActionId() == kActionBookmarkThisTab ||
++       GetActionId() == kActionInstallPwa)) {
++    visible = false;
++  }
+   IconLabelBubbleView::SetVisible(visible);
+ }
+ 
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h
+@@ -203,6 +203,10 @@
+   views::BubbleAnchor GetReferenceButtonForPopup(
+       const extensions::ExtensionId& action_id) override;
+   views::BubbleAnchor GetExtensionsButtonAnchor() override;
++
++  // Wren: the site-menu button, while this container is hidden; extension
++  // popups and dialogs open from it.
++  views::View* GetWrenSiteMenuButton();
+   views::BubbleBorder::Arrow GetPopupArrow() const override;
+ 
+   // ToolbarActionView::Delegate:
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+@@ -595,7 +595,10 @@
+       prefs::kShowExtensionsButton);
+   const bool hide_cmd = base::CommandLine::ForCurrentProcess()->HasSwitch(
+       "hide-extensions-menu");
+-  if (hide_pref || hide_cmd) {
++  if (views::View* site_menu = GetWrenSiteMenuButton()) {
++    widget->widget_delegate()->AsBubbleDialogDelegate()->SetAnchorView(
++        site_menu);
++  } else if (hide_pref || hide_cmd) {
+     views::View* app_menu_anchor_view =
+         views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
+             kToolbarAppMenuButtonElementId,
+@@ -1283,9 +1286,24 @@
+ 
+ views::BubbleAnchor ExtensionsToolbarDesktop::GetReferenceButtonForPopup(
+     const extensions::ExtensionId& action_id) {
++  if (views::View* site_menu = GetWrenSiteMenuButton()) {
++    return views::BubbleAnchor(site_menu);
++  }
+   ToolbarActionView* view = GetViewForId(action_id);
+   return view ? view->GetReferenceButtonForPopup()
+               : GetExtensionsButtonAnchor();
++}
++
++views::View* ExtensionsToolbarDesktop::GetWrenSiteMenuButton() {
++  // Only while this container is hidden, as Wren does by default.
++  if (GetVisible() || !GetWidget()) {
++    return nullptr;
++  }
++  views::View* button =
++      views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
++          kWrenSiteMenuButtonElementId,
++          views::ElementTrackerViews::GetContextForView(this));
++  return button && button->GetVisible() ? button : nullptr;
+ }
+ 
+ views::BubbleAnchor ExtensionsToolbarDesktop::GetExtensionsButtonAnchor() {
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.h
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
+@@ -196,6 +196,10 @@
+   // Accessors.
+   BrowserWindowInterface* browser() const { return browser_; }
+   views::Button* GetChromeLabsButton() const;
++  // Wren: the site menu lists extensions from here while it's hidden.
++  ExtensionsToolbarDesktop* wren_extensions_container() const {
++    return extensions_container_;
++  }
+   ExtensionsToolbarDesktop* extensions_container_for_testing() const {
+     return extensions_container_;
+   }
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -695,7 +695,11 @@
+ 
+   // Only show the Battery Saver button when it is not controlled by the OS. On
+   // ChromeOS the battery icon in the shelf shows the same information.
+-  if (!performance_manager::user_tuning::IsBatterySaverModeManagedByOS() &&
++  // Wren: Energy Saver turns on by itself when unplugged; it gets no toolbar
++  // icon, to keep the toolbar to what's used every day.
++  constexpr bool kWrenShowBatterySaverButton = false;
++  if (kWrenShowBatterySaverButton &&
++      !performance_manager::user_tuning::IsBatterySaverModeManagedByOS() &&
+       !features::IsWebUIBatterySaverButtonEnabled()) {
+     battery_saver_button_ =
+         AddChildView(std::make_unique<BatterySaverButton>(browser_));
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -182,8 +182,9 @@
+ 
+   registry->RegisterBooleanPref(prefs::kShowBackButton, true);
+   registry->RegisterBooleanPref(prefs::kShowReloadButton, true);
+-  registry->RegisterBooleanPref(prefs::kShowAvatarButton, true);
+-  registry->RegisterBooleanPref(prefs::kShowExtensionsButton, true);
++  // Wren: extensions live in the site menu, and the profile in the app menu.
++  registry->RegisterBooleanPref(prefs::kShowAvatarButton, false);
++  registry->RegisterBooleanPref(prefs::kShowExtensionsButton, false);
+   registry->RegisterBooleanPref(prefs::kShowMenuButton, true);
+   registry->RegisterBooleanPref(prefs::kShowMediaButton, true);
+   registry->RegisterBooleanPref(prefs::kShowVerticalTabsCollapseButton, true);
+--- a/chrome/browser/ui/browser_element_identifiers.h
++++ b/chrome/browser/ui/browser_element_identifiers.h
+@@ -148,6 +148,8 @@
+ DECLARE_ELEMENT_IDENTIFIER_VALUE(kLocalWebParentApprovalDialogErrorId);
+ DECLARE_ELEMENT_IDENTIFIER_VALUE(kLocationBarElementId);
+ DECLARE_ELEMENT_IDENTIFIER_VALUE(kLocationIconElementId);
++// Wren: the site-menu button at the end of the address bar.
++DECLARE_ELEMENT_IDENTIFIER_VALUE(kWrenSiteMenuButtonElementId);
+ DECLARE_ELEMENT_IDENTIFIER_VALUE(kNewTabButtonElementId);
+ DECLARE_ELEMENT_IDENTIFIER_VALUE(kNtpFooterViewElementId);
+ DECLARE_ELEMENT_IDENTIFIER_VALUE(kOfferNotificationChipElementId);
+--- a/chrome/browser/ui/browser_element_identifiers.cc
++++ b/chrome/browser/ui/browser_element_identifiers.cc
+@@ -109,6 +109,7 @@
+ DEFINE_ELEMENT_IDENTIFIER_VALUE(kLocalWebParentApprovalDialogErrorId);
+ DEFINE_ELEMENT_IDENTIFIER_VALUE(kLocationBarElementId);
+ DEFINE_ELEMENT_IDENTIFIER_VALUE(kLocationIconElementId);
++DEFINE_ELEMENT_IDENTIFIER_VALUE(kWrenSiteMenuButtonElementId);
+ DEFINE_ELEMENT_IDENTIFIER_VALUE(kNewTabButtonElementId);
+ DEFINE_ELEMENT_IDENTIFIER_VALUE(kNtpFooterViewElementId);
+ DEFINE_ELEMENT_IDENTIFIER_VALUE(kOfferNotificationChipElementId);

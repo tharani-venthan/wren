@@ -1,0 +1,17 @@
+--- a/chrome/common/profiler/thread_profiler_platform_configuration.cc
++++ b/chrome/common/profiler/thread_profiler_platform_configuration.cc
+@@ -132,9 +132,12 @@
+ 
+ bool DefaultPlatformConfiguration::IsSupportedForChannel(
+     std::optional<version_info::Channel> release_channel) const {
+-  // The profiler is always supported for local builds and the CQ.
++  // Wren: builds that aren't Google Chrome have no release channel, so
++  // Chromium treats them as local test builds and samples call stacks in every
++  // process. Wren never uploads the samples, so they only cost CPU wakeups and
++  // battery.
+   if (!release_channel) {
+-    return true;
++    return false;
+   }
+ 
+ #if BUILDFLAG(IS_CHROMEOS)

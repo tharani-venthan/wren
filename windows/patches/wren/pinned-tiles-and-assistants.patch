@@ -1,0 +1,412 @@
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -200,8 +200,9 @@
+       return spacious ? GetLayoutConstant(LayoutConstant::kLocationBarHeight)
+                       : 36;
+     case LayoutConstant::kVerticalTabPinnedHeight:
+-      // Pinned tabs are square.
+-      return GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth);
++      // Wren: pinned tabs are tiles, as in Ardia. A collapsed strip keeps them
++      // square, see TabViewVerticalLayout.
++      return spacious ? 46 : 41;
+     case LayoutConstant::kVerticalTabMinWidth:
+       return spacious ? 32 : 30;
+     case LayoutConstant::kVerticalTabStripHorizontalPadding:
+--- a/chrome/browser/ui/views/tabs/common/helium_pinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/helium_pinned_tab_container_view_vertical_layout.cc
+@@ -42,7 +42,10 @@
+       static_cast<float>(num_children));
+   const int min_height =
+       base::ClampCeil(
+-          GetLayoutConstant(LayoutConstant::kVerticalTabPinnedHeight) *
++          GetLayoutConstant(
++              collapse_state == tabs::VerticalTabStripCollapseState::kCollapsed
++                  ? LayoutConstant::kVerticalTabMinWidth
++                  : LayoutConstant::kVerticalTabPinnedHeight) *
+           min_rows) +
+       (min_rows > 1 ? PinnedTabContainerView::kTabPadding : 0) +
+       PinnedTabContainerView().GetInsets().height();
+@@ -102,10 +105,11 @@
+     if (collapse_state == tabs::VerticalTabStripCollapseState::kCollapsed) {
+       slots_per_row = 1;
+     } else {
+-      const int max_slots_per_row = std::max(
+-          1, (*row_width - slot_width) /
+-                     (slot_width + PinnedTabContainerView::kTabPadding) +
+-                 1);
++      const int max_slots_per_row = std::clamp(
++          (*row_width - slot_width) /
++                  (slot_width + PinnedTabContainerView::kTabPadding) +
++              1,
++          1, PinnedTabContainerView::kMaxTilesPerRow);
+       const int num_rows =
+           (total_slots + max_slots_per_row - 1) / max_slots_per_row;
+       slots_per_row = (total_slots + num_rows - 1) / num_rows;
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+@@ -30,9 +30,9 @@
+ 
+ namespace {
+ 
+-// The outline around the pins of the vertical tab strip.
+-constexpr int kBorderThickness = 1;
+-constexpr int kBorderPadding = 2;
++// Wren: the room under the tiles, before the rest of the tabs.
++constexpr int kTilesBottomPadding = 4;
++constexpr int kTilesCollapsedTopPadding = 6;
+ 
+ std::unique_ptr<PinnedTabContainerView::LayoutManager>
+ CreatePinnedTabContainerViewLayout(TabStripOrientation orientation) {
+@@ -81,16 +81,6 @@
+                      base::Unretained(this)));
+ 
+   if (orientation_ == TabStripOrientation::kVertical) {
+-    // The pins are outlined like the contents of the window. The outline
+-    // follows the corners of the pins inside it.
+-    const int corner_radius =
+-        GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) +
+-        kBorderPadding + kBorderThickness;
+-    SetBorder(views::CreatePaddedBorder(
+-        views::CreateRoundedRectBorder(kBorderThickness, corner_radius,
+-                                       kColorToolbarContentAreaSeparator),
+-        gfx::Insets(kBorderPadding)));
+-
+     auto* state_controller =
+         collection_node_->GetController()->GetStateController();
+     CHECK(state_controller);
+@@ -299,6 +289,13 @@
+   set_drag_axes(state == tabs::VerticalTabStripCollapseState::kCollapsed
+                     ? DragAxes::kVerticalOnly
+                     : DragAxes::kBoth);
++  // Wren: each pin is a tile of its own, so nothing outlines them together. A
++  // collapsed strip starts right under the toolbar, so its tiles keep clear.
++  SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(
++      state == tabs::VerticalTabStripCollapseState::kCollapsed
++          ? kTilesCollapsedTopPadding
++          : 0,
++      0, kTilesBottomPadding, 0)));
+   InvalidateLayout();
+ }
+ 
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+@@ -58,11 +58,15 @@
+   friend class PinnedTabContainerViewVerticalLayout;
+   friend class PinnedTabContainerViewHorizontalLayout;
+ 
+-  static constexpr int kTabPadding = 2;
++  // Wren: the gap between the tiles.
++  static constexpr int kTabPadding = 6;
+ 
+   // The minimum width of a pin in the uncollapsed vertical tab strip.
+-  static constexpr int kUncollapsedTabMinWidth = 42;
++  static constexpr int kUncollapsedTabMinWidth = 50;
+ 
++  // Wren: the most tiles in a row, however wide the strip is.
++  static constexpr int kMaxTilesPerRow = 4;
++
+   // DraggedTabsContainer:
+   views::ScrollView* GetScrollViewForContainer() const override;
+   void UpdateTargetLayoutForDrag(
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+@@ -50,9 +50,14 @@
+     const views::SizeBounds& size_bounds) const {
+   const int width =
+       size_bounds.width().value_or(tabs::kVerticalTabStripUncollapsedMaxWidth);
++  // Wren: pins are tiles, and small squares while the strip is collapsed.
++  const bool small_pin =
++      TabView().collapsed_ && !TabView().IsInExpandOnHover(width);
+   const int height = GetLayoutConstant(
+-      TabView().pinned_ ? LayoutConstant::kVerticalTabPinnedHeight
+-                        : LayoutConstant::kVerticalTabHeight);
++      TabView().pinned_
++          ? (small_pin ? LayoutConstant::kVerticalTabMinWidth
++                       : LayoutConstant::kVerticalTabPinnedHeight)
++          : LayoutConstant::kVerticalTabHeight);
+   views::ProposedLayout layouts;
+   layouts.host_size = gfx::Size(width, height);
+ 
+--- a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+@@ -79,7 +79,40 @@
+   return std::nullopt;
+ }
+ 
++void VerticalTabStyleViews::PaintWrenTile(gfx::Canvas* canvas) const {
++  const ui::ColorProvider* const colors =
++      delegate_->GetView()->GetColorProvider();
++  if (!colors) {
++    return;
++  }
++  const bool active = delegate_->IsActive();
++  const SkColor ink = colors->GetColor(kColorTabForegroundInactiveFrameActive);
++  const float radius = GetCornerRadius();
++  gfx::RectF bounds(delegate_->GetView()->GetLocalBounds());
++
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  if (!active) {
++    flags.setColor(SkColorSetA(ink, 0x14));
++    canvas->DrawRoundRect(bounds, radius, flags);
++  }
++  // A hairline keeps the tiles' edges visible on any theme.
++  flags.setStyle(cc::PaintFlags::kStroke_Style);
++  flags.setStrokeWidth(1);
++  flags.setColor(SkColorSetA(ink, active ? 0x59 : 0x1F));
++  bounds.Inset(0.5f);
++  canvas->DrawRoundRect(bounds, radius - 0.5f, flags);
++}
++
+ void VerticalTabStyleViews::PaintTab(gfx::Canvas* canvas) const {
++  // Wren: the hover and active colours go under the tile's edge.
++  PaintTabFill(canvas);
++  if (delegate_->IsPinned()) {
++    PaintWrenTile(canvas);
++  }
++}
++
++void VerticalTabStyleViews::PaintTabFill(gfx::Canvas* canvas) const {
+   if (helium::ShouldUseNativeFrameMaterials(
+           delegate_->GetBrowserWindowInterface())) {
+     PaintTabBackgroundFill(canvas, GetSelectionState(),
+--- a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.h
++++ b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.h
+@@ -43,6 +43,10 @@
+   TabStyle::SeparatorOpacities GetSeparatorOpacitiesForTesting() const override;
+ 
+  private:
++  // Wren: the tile behind a pinned tab, over what PaintTabFill() draws.
++  void PaintWrenTile(gfx::Canvas* canvas) const;
++  void PaintTabFill(gfx::Canvas* canvas) const;
++
+   SkScalar GetCornerRadius() const;
+   float GetCurrentActiveOpacity() const;
+   void PaintTabBackgroundWithImages(
+--- a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+@@ -372,7 +372,40 @@
+                                  inactive_tab_fill_id);
+   } else {
+     PaintTabBackground(canvas, IsHoverAnimationActive(), std::nullopt);
++  }
++
++  if (delegate_->IsPinned()) {
++    PaintWrenTile(canvas);
++  }
++}
++
++void HorizontalTabStyleViews::PaintWrenTile(gfx::Canvas* canvas) const {
++  const ui::ColorProvider* const colors =
++      delegate_->GetView()->GetColorProvider();
++  if (!colors) {
++    return;
++  }
++  const bool active =
++      GetSelectionState() == TabStyle::TabSelectionState::kActive;
++  const SkColor ink = colors->GetColor(kColorTabForegroundInactiveFrameActive);
++  const SkPath path = GetPath(active ? TabStyle::PathType::kActiveTab
++                                     : TabStyle::PathType::kHighlight,
++                              canvas->image_scale(), {});
++  gfx::ScopedCanvas scoped_canvas(canvas);
++  const float scale = canvas->UndoDeviceScaleFactor();
++  canvas->ClipPath(path, true);
++
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  if (!active) {
++    flags.setColor(SkColorSetA(ink, 0x14));
++    canvas->DrawPath(path, flags);
+   }
++  // Half of the edge falls outside the clip.
++  flags.setStyle(cc::PaintFlags::kStroke_Style);
++  flags.setStrokeWidth(2 * scale);
++  flags.setColor(SkColorSetA(ink, active ? 0x59 : 0x1F));
++  canvas->DrawPath(path, flags);
+ }
+ 
+ void HorizontalTabStyleViews::PaintTabBackgroundWithImages(
+@@ -545,6 +578,11 @@
+   // Check the adjacent tab/group header to see if there's a visible shapes.
+   const TabStyleViewDelegate* const adjacent_tab =
+       delegate_->GetAdjacentTab(leading);
++
++  // Wren: pinned tabs are tiles with edges of their own.
++  if (delegate_->IsPinned() || (adjacent_tab && adjacent_tab->IsPinned())) {
++    return 0.0f;
++  }
+ 
+   const TabStyleViewDelegate* const left_tab =
+       leading ? adjacent_tab : delegate_.get();
+--- a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.h
++++ b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.h
+@@ -50,6 +50,9 @@
+   TabStyle::SeparatorOpacities GetSeparatorOpacitiesForTesting() const override;
+ 
+  private:
++  // Wren: the tile behind a pinned tab, as in the sidebar.
++  void PaintWrenTile(gfx::Canvas* canvas) const;
++
+   // Returns the color for the separator.
+   SkColor GetTabSeparatorColor() const;
+ 
+--- a/chrome/browser/ui/webui/onboarding/onboarding_handler.cc
++++ b/chrome/browser/ui/webui/onboarding/onboarding_handler.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/ui/webui/onboarding/onboarding_handler.h"
+ 
++#include <set>
++#include <string>
++
+ #include "base/functional/bind.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+@@ -16,6 +19,10 @@
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/profiles/profiles_state.h"
+ #include "extensions/browser/webstore_install_result.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/webui/webui_embedding_context.h"
+ #include "components/helium_services/pref_names.h"
+ #include "components/helium_services/schema.h"
+ #include "components/prefs/pref_change_registrar.h"
+@@ -25,6 +32,8 @@
+ #include "extensions/browser/extension_registrar.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/common/extension.h"
++#include "url/gurl.h"
++#include "url/url_constants.h"
+ 
+ #if BUILDFLAG(IS_MAC)
+ #include "base/mac/mac_util.h"
+@@ -115,6 +124,9 @@
+       base::BindRepeating(&OnboardingMessageHandler::HandleSetProfileName,
+                           base::Unretained(this)));
+   web_ui()->RegisterMessageCallback(
++      "pinApps", base::BindRepeating(&OnboardingMessageHandler::HandlePinApps,
++                                     base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
+       "getExtensions",
+       base::BindRepeating(&OnboardingMessageHandler::HandleGetExtensions,
+                           base::Unretained(this)));
+@@ -256,6 +268,33 @@
+   }
+ }
+ 
++void OnboardingMessageHandler::HandlePinApps(const base::ListValue& args) {
++  BrowserWindowInterface* const browser =
++      webui::GetBrowserWindowInterface(web_ui()->GetWebContents());
++  if (!browser || args.empty() || !args[0].is_list()) {
++    return;
++  }
++
++  // Sites that are pinned already stay as they are.
++  TabStripModel* const model = browser->GetTabStripModel();
++  std::set<std::string> hosts;
++  for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
++    hosts.insert(model->GetWebContentsAt(i)->GetVisibleURL().GetHost());
++  }
++
++  constexpr size_t kMaxApps = 12;
++  for (const auto& value : args[0].GetList()) {
++    const GURL url(value.is_string() ? value.GetString() : std::string());
++    if (!url.is_valid() || !url.SchemeIs(url::kHttpsScheme) ||
++        hosts.size() >= kMaxApps || !hosts.insert(url.GetHost()).second) {
++      continue;
++    }
++    chrome::AddTabAt(browser, url, model->IndexOfFirstNonPinnedTab(),
++                     /*foreground=*/false, /*group=*/std::nullopt,
++                     /*pinned=*/true);
++  }
++}
++
+ void OnboardingMessageHandler::HandleSetPreference(
+     const base::ListValue& args) {
+   if (args.size() == 0) {
+--- a/chrome/browser/ui/webui/onboarding/onboarding_handler.h
++++ b/chrome/browser/ui/webui/onboarding/onboarding_handler.h
+@@ -41,6 +41,8 @@
+   void HandleSetPreference(const base::ListValue& args);
+   void HandleGetProfileName(const base::ListValue& args);
+   void HandleSetProfileName(const base::ListValue& args);
++  // Wren: pins the sites picked in setup to the window it's shown in.
++  void HandlePinApps(const base::ListValue& args);
+   void HandleGetExtensions(const base::ListValue& args);
+   void HandleInstallExtension(const base::ListValue& args);
+ #if BUILDFLAG(IS_MAC)
+--- a/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
++++ b/third_party/search_engines_data/resources/definitions/prepopulated_engines.json
+@@ -22,14 +22,15 @@
+     // use a lower number. This number is used by UMA stats and must be updated
+     // to include the full range or else not all engines will be counted in
+     // stats.
+-    "kMaxPrepopulatedEngineID": 117,
++    "kMaxPrepopulatedEngineID": 119,
+ 
+     // Increment this if you change the data in ways that mean users with
+     // existing data should get a new version. Otherwise, existing data may
+     // continue to be used and updates made here will not always appear.
+     // Also then run tools/search_engine_choice/generate_search_engine_icons.py.
+-    // Wren: 216 gives the main engines short nicknames (g, d, b...).
+-    "kCurrentDataVersion": 216
++    // Wren: 216 gives the main engines short nicknames (g, d, b...), and 217
++    // adds ChatGPT and Claude.
++    "kCurrentDataVersion": 217
+   },
+ 
+   // The following engines are included in country lists and are added to the
+@@ -98,8 +99,27 @@
+           "search_params": "source=csAndroid"
+         }
+       ]
++    },
++
++    // Wren: AI assistants that take a question in their address.
++    "chatgpt": {
++      "name": "ChatGPT",
++      "keyword": "cg",
++      "favicon_url": "https://chatgpt.com/favicon.ico",
++      "search_url": "https://chatgpt.com/?q={searchTerms}",
++      "type": "SEARCH_ENGINE_OTHER",
++      "id": 118
+     },
+ 
++    "claude": {
++      "name": "Claude",
++      "keyword": "cl",
++      "favicon_url": "https://claude.ai/favicon.ico",
++      "search_url": "https://claude.ai/new?q={searchTerms}",
++      "type": "SEARCH_ENGINE_OTHER",
++      "id": 119
++    },
++
+     "coccoc": {
+       "name": "Cốc Cốc",
+       "keyword": "coccoc.com",
+@@ -322,7 +342,7 @@
+ 
+     "perplexity": {
+       "name": "Perplexity",
+-      "keyword": "perplexity.ai",
++      "keyword": "p",
+       "favicon_url": "https://www.perplexity.ai/favicon.ico",
+       "base_builtin_resource_id": "SEARCH_ENGINE_PERPLEXITY",
+       "logo_url": "https://frontend-cdn.perplexity.ai/_agi_assets/chrome/new-tab-logo-v1.png",
+--- a/third_party/search_engines_data/resources/definitions/regional_settings.json
++++ b/third_party/search_engines_data/resources/definitions/regional_settings.json
+@@ -141,7 +141,11 @@
+           "&qwant",
+           "&kagi",
+           "&startpage",
+-          "&brave"
++          "&brave",
++          // Wren: AI assistants, after the search engines.
++          "&perplexity",
++          "&chatgpt",
++          "&claude"
+       ]
+     }
+   },

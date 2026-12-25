@@ -1,0 +1,85 @@
+name: Windows turn
+on:
+  workflow_call:
+    inputs:
+      resume: { type: boolean, default: true }
+      try_minutes: { type: number, default: 0 }
+    outputs:
+      status: { value: "${{ jobs.turn.outputs.status }}" }
+permissions:
+  contents: read
+defaults:
+  run: { shell: pwsh }
+jobs:
+  turn:
+    runs-on: windows-2025
+    timeout-minutes: 358
+    env:
+      WREN_TEST_BUILD: "1"
+      WREN_TRY_MINUTES: ${{ inputs.try_minutes }}
+      PYTHONUTF8: "1"
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - run: |
+          "WREN_JOB_START=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, persist-credentials: false }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - name: Set up the tools
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.0.28000.0\um\Windows.h")) {
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2370315' -OutFile "$env:RUNNER_TEMP\winsdksetup.exe"
+            $p = Start-Process "$env:RUNNER_TEMP\winsdksetup.exe" -ArgumentList '/quiet', '/norestart', '/features', '+' -Wait -PassThru
+            if ($p.ExitCode -notin @(0, 3010)) { throw "Windows SDK setup failed: $($p.ExitCode)" }
+          }
+          Copy-Item windows C:\wren -Recurse
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\save", C:\wren\build | Out-Null
+          python -m pip install --quiet requests Pillow
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+      - if: inputs.resume
+        uses: actions/download-artifact@v4
+        with: { name: windows-progress, path: "${{ runner.temp }}/save" }
+      - if: inputs.resume
+        run: windows/ci/stage.ps1 load
+      - name: Build
+        id: build
+        run: windows/ci/stage.ps1 build
+      - if: steps.build.outputs.status == 'running'
+        run: windows/ci/stage.ps1 save
+      - if: steps.build.outputs.status == 'running'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-progress
+          path: ${{ runner.temp }}/save
+          overwrite: true
+          compression-level: 0
+          retention-days: 1
+      - if: steps.build.outputs.status == 'finished'
+        name: Make the installer
+        run: |
+          Set-Location C:\wren
+          python package.py --cpu-arch 64bit --output-dir C:\ready
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item C:\ready\*-mini.exe
+          Get-ChildItem C:\ready -File | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)" } | Set-Content C:\ready\sha256.txt
+          Get-ChildItem C:\ready
+      # Kept even if the check after it fails, so the build isn't lost.
+      - if: steps.build.outputs.status == 'finished'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wren-windows
+          path: C:\ready
+          compression-level: 0
+          retention-days: 14
+      - if: failure() && steps.build.outputs.status == 'finished'
+        run: windows/ci/stage.ps1 save
+      - if: failure() && steps.build.outputs.status == 'finished'
+        uses: actions/upload-artifact@v4
+        with: { name: windows-progress, path: "${{ runner.temp }}/save", overwrite: true, compression-level: 0, retention-days: 3 }
+      - if: steps.build.outputs.status == 'finished'
+        name: Install it and open it
+        run: windows/ci/try_installer.ps1 C:\ready

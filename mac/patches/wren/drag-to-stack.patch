@@ -1,0 +1,282 @@
+--- a/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.h
++++ b/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.h
+@@ -5,7 +5,13 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_TABS_DRAGGING_DRAGGING_TABS_SESSION_H_
+ #define CHROME_BROWSER_UI_VIEWS_TABS_DRAGGING_DRAGGING_TABS_SESSION_H_
+ 
++#include <optional>
++#include <vector>
++
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/time/time.h"
++#include "ui/views/view_tracker.h"
+ #include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
+ #include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
+ #include "components/tab_groups/tab_group_id.h"
+@@ -33,7 +39,18 @@
+ 
+   void MoveAttached(gfx::Point point_in_screen);
+ 
++  // Wren drag-to-stack, as in Vivaldi: when the pointer rests over the middle
++  // of another tab, that tab stops moving out of the way and lights up, and
++  // dropping there stacks the dragged tabs with it. Returns the tab to stack
++  // with if the pointer has rested there long enough, and stops the
++  // highlight.
++  base::WeakPtr<content::WebContents> TakeStackTarget();
++
+  private:
++  // Updates the tab under the pointer that the dragged tabs would stack with.
++  // Returns true while there is one, so the tabs are not reordered.
++  bool UpdateStackTarget(const gfx::Point& point_in_attached_context);
++  void ClearStackTarget();
+   void MoveAttachedImpl(gfx::Point point_in_screen, bool just_attached);
+ 
+   // Retrieves the bounds of the dragged tabs relative to the attached
+@@ -74,6 +91,10 @@
+   int last_move_attached_context_loc_;
+ 
+   gfx::Point last_point_in_screen_;
++
++  base::WeakPtr<content::WebContents> stack_target_;
++  base::TimeTicks stack_hover_start_;
++  views::ViewTracker stack_target_view_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_DRAGGING_DRAGGING_TABS_SESSION_H_
+--- a/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.cc
++++ b/chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/tabs/dragging/dragging_tabs_session.h"
+ 
++#include <algorithm>
+ #include <optional>
+ 
+ #include "base/metrics/histogram_functions.h"
+@@ -12,7 +13,14 @@
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/tabs/dragging/drag_session_data.h"
+ #include "chrome/browser/ui/views/tabs/dragging/tab_drag_context.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/tabs/tab_style.h"
++#include "chrome/browser/ui/views/frame/wren_tab_stack_bar.h"
++#include "chrome/browser/ui/views/tabs/tab.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/views/view_utils.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "components/viz/common/frame_timing_details.h"
+ #include "ui/compositor/compositor.h"
+@@ -36,6 +44,18 @@
+   return new_x;
+ }
+ 
++// How long the pointer must rest over a tab before dropping stacks with it.
++constexpr base::TimeDelta kStackHoverDelay = base::Milliseconds(300);
++
++bool StacksEnabledFor(TabStripModel* model) {
++  for (BrowserWindowInterface* browser : GetAllBrowserWindowInterfaces()) {
++    if (browser->GetTabStripModel() == model) {
++      return WrenTabStackBar::StacksEnabled(browser);
++    }
++  }
++  return false;
++}
++
+ }  // namespace
+ 
+ DraggingTabsSession::DraggingTabsSession(
+@@ -57,7 +77,76 @@
+   MoveAttachedImpl(start_point_in_screen, true);
+ }
+ 
+-DraggingTabsSession::~DraggingTabsSession() = default;
++DraggingTabsSession::~DraggingTabsSession() {
++  ClearStackTarget();
++}
++
++base::WeakPtr<content::WebContents> DraggingTabsSession::TakeStackTarget() {
++  base::WeakPtr<content::WebContents> target;
++  if (stack_target_ &&
++      base::TimeTicks::Now() - stack_hover_start_ >= kStackHoverDelay) {
++    target = stack_target_;
++  }
++  ClearStackTarget();
++  return target;
++}
++
++void DraggingTabsSession::ClearStackTarget() {
++  if (auto* tab = views::AsViewClass<Tab>(stack_target_view_.view())) {
++    tab->HideHover(TabStyle::HideHoverStyle::kImmediate);
++  }
++  stack_target_view_.SetView(nullptr);
++  stack_target_.reset();
++}
++
++bool DraggingTabsSession::UpdateStackTarget(
++    const gfx::Point& point_in_attached_context) {
++  TabStripModel* model = attached_context_->GetTabStripModel();
++  const bool dragging_pinned = std::any_of(
++      drag_data_.tab_drag_data_.begin(), drag_data_.tab_drag_data_.end(),
++      [](const TabDragData& data) { return data.pinned; });
++  if (drag_data_.group_header_drag_data_.has_value() || dragging_pinned ||
++      !StacksEnabledFor(model)) {
++    ClearStackTarget();
++    return false;
++  }
++  for (int i = 0; i < model->count(); ++i) {
++    content::WebContents* contents = model->GetWebContentsAt(i);
++    const bool is_dragged = std::any_of(
++        drag_data_.tab_drag_data_.begin(), drag_data_.tab_drag_data_.end(),
++        [&](const TabDragData& data) { return data.contents == contents; });
++    if (is_dragged || model->IsTabPinned(i)) {
++      continue;  // Pinned tabs can't be stacked.
++    }
++    views::View* view = drag_position_delegate_->GetTabAt(i);
++    if (!view || !view->GetVisible() || view->width() <= 0) {
++      continue;
++    }
++    gfx::Point point = point_in_attached_context;
++    views::View::ConvertPointToTarget(base::to_address(attached_context_), view,
++                                      &point);
++    if (!view->GetLocalBounds().Contains(point)) {
++      continue;
++    }
++    // Only the middle half of a tab stacks; its edges reorder as usual.
++    if (point.x() < view->width() / 4 || point.x() > view->width() * 3 / 4) {
++      ClearStackTarget();
++      return false;
++    }
++    if (stack_target_.get() != contents) {
++      ClearStackTarget();
++      stack_target_ = contents->GetWeakPtr();
++      stack_hover_start_ = base::TimeTicks::Now();
++      if (auto* tab = views::AsViewClass<Tab>(view)) {
++        tab->ShowHover(TabStyle::ShowHoverStyle::kPronounced);
++        stack_target_view_.SetView(tab);
++      }
++    }
++    return true;
++  }
++  ClearStackTarget();
++  return false;
++}
+ 
+ void DraggingTabsSession::MoveAttached(gfx::Point point_in_screen) {
+   MoveAttachedImpl(point_in_screen, false);
+@@ -98,9 +187,14 @@
+   // jitter), or if this the first move and the tabs are not consecutive, or if
+   // we have just attached to a new tabstrip and need to move to the correct
+   // initial position.
++  // Wren: hold still over another tab to stack with it instead of moving.
++  const bool over_stack_target =
++      !just_attached && !initial_move_ &&
++      UpdateStackTarget(point_in_attached_context);
+   if (just_attached ||
+-      (abs(point_in_attached_context.x() - last_move_attached_context_loc_) >
+-       threshold) ||
++      (!over_stack_target &&
++       abs(point_in_attached_context.x() - last_move_attached_context_loc_) >
++           threshold) ||
+       (initial_move_ && !AreTabsConsecutive())) {
+     TabStripModel* attached_model = attached_context_->GetTabStripModel();
+ 
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h
+@@ -461,6 +461,13 @@
+   // Reverts a cancelled drag operation.
+   void RevertDrag();
+ 
++  // Wren drag-to-stack: puts the `dragged` tabs in a stack (tab group) with
++  // `target`, joining `target`'s stack if it is in one.
++  void StackDraggedTabs(
++      TabStripModel* model,
++      content::WebContents* target,
++      const std::vector<base::WeakPtr<content::WebContents>>& dragged);
++
+   // Selects the dragged tabs in `model`. Does nothing if there are no longer
+   // any dragged contents (as happens when a WebContents is deleted out from
+   // under us).
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+@@ -2156,9 +2156,31 @@
+           GetAttachedBrowserWidget()->Show();
+           if (!ref) {
+             return;
++          }
++        }
++        // Wren drag-to-stack: note the tab to stack with and the dragged
++        // tabs now, and stack them once the drag has finished.
++        base::WeakPtr<content::WebContents> stack_target;
++        std::vector<base::WeakPtr<content::WebContents>> stacked;
++        TabStripModel* stack_model = nullptr;
++        if (dragging_tabs_session_) {
++          stack_target = dragging_tabs_session_->TakeStackTarget();
++          if (stack_target) {
++            stack_model = attached_context_->GetTabStripModel();
++            for (const TabDragData& data : drag_data_.tab_drag_data_) {
++              if (data.contents) {
++                stacked.push_back(data.contents->GetWeakPtr());
++              }
++            }
+           }
+         }
+         CompleteDrag();
++        if (!ref) {
++          return;
++        }
++        if (stack_target && stack_model) {
++          StackDraggedTabs(stack_model, stack_target.get(), stacked);
++        }
+       }
+     }
+   } else if (drag_data_.tab_drag_data_.size() > 1) {
+@@ -2189,6 +2211,46 @@
+   owning_context->DestroyDragController();
+ 
+   CloseOrRestoreDeferredEmptyBrowsers(std::move(deferred_browsers));
++}
++
++void TabDragController::StackDraggedTabs(
++    TabStripModel* model,
++    content::WebContents* target,
++    const std::vector<base::WeakPtr<content::WebContents>>& dragged) {
++  const int target_index = model->GetIndexOfWebContents(target);
++  if (target_index == TabStripModel::kNoTab) {
++    return;
++  }
++  std::vector<int> dragged_indices;
++  for (const auto& contents : dragged) {
++    if (!contents) {
++      continue;
++    }
++    const int index = model->GetIndexOfWebContents(contents.get());
++    if (index != TabStripModel::kNoTab && index != target_index) {
++      dragged_indices.push_back(index);
++    }
++  }
++  if (dragged_indices.empty()) {
++    return;
++  }
++  std::sort(dragged_indices.begin(), dragged_indices.end());
++  content::WebContents* first_dragged =
++      model->GetWebContentsAt(dragged_indices.front());
++  if (std::optional<tab_groups::TabGroupId> group =
++          model->GetTabGroupForTab(target_index)) {
++    model->AddToExistingGroup(dragged_indices, *group);
++  } else {
++    std::vector<int> indices = dragged_indices;
++    indices.push_back(target_index);
++    std::sort(indices.begin(), indices.end());
++    model->AddToNewGroup(indices);
++  }
++  // Show the tab that was dragged, in the stack bar.
++  const int active = model->GetIndexOfWebContents(first_dragged);
++  if (active != TabStripModel::kNoTab) {
++    model->ActivateTabAt(active);
++  }
+ }
+ 
+ void TabDragController::RevertDrag() {

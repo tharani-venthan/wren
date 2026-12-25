@@ -1,0 +1,210 @@
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -121,6 +121,12 @@
+ #define IDC_CTRL_S_SHORTCUT             34090
+ #define IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN 34091
+ #define IDC_TOGGLE_ZEN_MODE             34092
++
++// Wren commands: workspaces 1-9, next and previous.
++#define IDC_WREN_WORKSPACE_1            34190
++#define IDC_WREN_WORKSPACE_9            34198
++#define IDC_WREN_NEXT_WORKSPACE         34199
++#define IDC_WREN_PREVIOUS_WORKSPACE     34200
+ 
+ // Tab group Commands
+ #define IDC_ADD_NEW_TAB_TO_GROUP      34100
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -122,6 +122,20 @@
+       {true,  false, false, true,  kVK_LeftArrow,         IDC_SELECT_PREVIOUS_TAB},
+       {false, true,  true,  false, kVK_PageDown,          IDC_MOVE_TAB_NEXT},
+       {false, true,  true,  false, kVK_PageUp,            IDC_MOVE_TAB_PREVIOUS},
++
++      // Wren: Ctrl-1..9 switch to workspace n, Ctrl-Option-arrows to the
++      // next or previous one.
++      {false, false, true,  false, kVK_ANSI_1,            IDC_WREN_WORKSPACE_1 + 0},
++      {false, false, true,  false, kVK_ANSI_2,            IDC_WREN_WORKSPACE_1 + 1},
++      {false, false, true,  false, kVK_ANSI_3,            IDC_WREN_WORKSPACE_1 + 2},
++      {false, false, true,  false, kVK_ANSI_4,            IDC_WREN_WORKSPACE_1 + 3},
++      {false, false, true,  false, kVK_ANSI_5,            IDC_WREN_WORKSPACE_1 + 4},
++      {false, false, true,  false, kVK_ANSI_6,            IDC_WREN_WORKSPACE_1 + 5},
++      {false, false, true,  false, kVK_ANSI_7,            IDC_WREN_WORKSPACE_1 + 6},
++      {false, false, true,  false, kVK_ANSI_8,            IDC_WREN_WORKSPACE_1 + 7},
++      {false, false, true,  false, kVK_ANSI_9,            IDC_WREN_WORKSPACE_1 + 8},
++      {false, false, true,  true,  kVK_RightArrow,        IDC_WREN_NEXT_WORKSPACE},
++      {false, false, true,  true,  kVK_LeftArrow,         IDC_WREN_PREVIOUS_WORKSPACE},
+ 
+       // Cmd-0..8 select the nth tab, with cmd-9 being "last tab".
+       {true,  false, false, false, kVK_ANSI_1,            IDC_SELECT_TAB_0},
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_command_controller.h"
+ 
++#include "chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h"
++
+ #include <stddef.h>
+ 
+ #include <algorithm>
+@@ -874,6 +876,10 @@
+           TabStripUserGestureDetails(
+               TabStripUserGestureDetails::GestureType::kKeyboard, time_stamp));
+       break;
++    case IDC_WREN_WORKSPACE_1 ... IDC_WREN_WORKSPACE_9:
++      WrenWorkspaceSwitcher::SwitchToWorkspaceAt(browser_,
++                                                 id - IDC_WREN_WORKSPACE_1);
++      break;
+     case IDC_SELECT_LAST_TAB:
+       base::RecordAction(base::UserMetricsAction("Accel_SelectNumberedTab"));
+       SelectLastTab(
+@@ -909,6 +915,12 @@
+     case IDC_NAME_WINDOW:
+       PromptToNameWindow(browser_);
+       break;
++    case IDC_WREN_NEXT_WORKSPACE:
++      WrenWorkspaceSwitcher::CycleWorkspace(browser_, 1);
++      break;
++    case IDC_WREN_PREVIOUS_WORKSPACE:
++      WrenWorkspaceSwitcher::CycleWorkspace(browser_, -1);
++      break;
+     case IDC_BROWSER_LAYOUT_CLASSIC:
+       SetBrowserLayout(browser_, HeliumLayoutType::kClassic);
+       break;
+@@ -1947,6 +1959,9 @@
+   UpdateTabRestoreCommandState();
+   command_updater_->UpdateCommandEnabled(IDC_EXIT, true);
+   command_updater_->UpdateCommandEnabled(IDC_NAME_WINDOW, true);
++  for (int id = IDC_WREN_WORKSPACE_1; id <= IDC_WREN_PREVIOUS_WORKSPACE; ++id) {
++    command_updater_->UpdateCommandEnabled(id, true);
++  }
+   command_updater_->UpdateCommandEnabled(IDC_TOGGLE_VERTICAL_TABS, true);
+   command_updater_->UpdateCommandEnabled(IDC_VERTICAL_TABS_SEND_FEEDBACK, true);
+   command_updater_->UpdateCommandEnabled(
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h
+@@ -57,6 +57,9 @@
+   // Switches to the next (`delta` 1) or previous (-1) workspace.
+   static void CycleWorkspace(BrowserWindowInterface* from, int delta);
+ 
++  // Switches to the workspace at `index` (0-based), if there is one.
++  static void SwitchToWorkspaceAt(BrowserWindowInterface* from, int index);
++
+   void SetCollapsed(bool collapsed);
+ 
+  private:
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
+@@ -13,6 +13,7 @@
+ #include "base/no_destructor.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "build/build_config.h"
+ #include "chrome/browser/lifetime/browser_shutdown.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/sessions/session_restore.h"
+@@ -167,6 +168,9 @@
+ // static
+ void WrenWorkspaceSwitcher::CycleWorkspace(BrowserWindowInterface* from,
+                                            int delta) {
++  if (from->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++    return;
++  }
+   std::vector<BrowserWindowInterface*> workspaces = GetWorkspaces(from);
+   if (workspaces.size() < 2) {
+     return;
+@@ -175,6 +179,18 @@
+   const int count = static_cast<int>(workspaces.size());
+   const int index = static_cast<int>(it - workspaces.begin());
+   SwitchWorkspace(from, workspaces[((index + delta) % count + count) % count]);
++}
++
++// static
++void WrenWorkspaceSwitcher::SwitchToWorkspaceAt(BrowserWindowInterface* from,
++                                                int index) {
++  if (from->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++    return;
++  }
++  std::vector<BrowserWindowInterface*> workspaces = GetWorkspaces(from);
++  if (index >= 0 && index < static_cast<int>(workspaces.size())) {
++    SwitchWorkspace(from, workspaces[index]);
++  }
+ }
+ 
+ void WrenWorkspaceSwitcher::SetCollapsed(bool collapsed) {
+@@ -190,6 +206,7 @@
+   // With a single, unnamed window there are no workspaces yet: just offer to
+   // add one.
+   if (workspaces.size() > 1 || !TitleOf(browser_).empty()) {
++    size_t button_count = 0;
+     for (BrowserWindowInterface* workspace : workspaces) {
+       const std::string& title = TitleOf(workspace);
+       auto button = std::make_unique<views::LabelButton>(
+@@ -199,8 +216,15 @@
+               },
+               browser_, workspace),
+           Initial(title));
+-      button->SetTooltipText(title.empty() ? u"This window"
+-                                           : base::UTF8ToUTF16(title));
++      const size_t position = button_count++;
++      std::u16string tooltip =
++          title.empty() ? u"This window" : base::UTF8ToUTF16(title);
++#if BUILDFLAG(IS_MAC)
++      if (position < 9) {
++        tooltip += u"  (⌃" + base::NumberToString16(position + 1) + u")";
++      }
++#endif
++      button->SetTooltipText(tooltip);
+       button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+       // The tab strip is see-through; subpixel text needs an opaque layer.
+       button->SetTextSubpixelRenderingEnabled(false);
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -1948,7 +1948,16 @@
+       </message>
+       <message name="IDS_SHORTCUT_COMMAND_SELECT_TAB" desc="Command name shown on the Settings shortcuts page for selecting a tab by number.">
+         Tab <ph name="TAB_NUMBER">$1<ex>1</ex></ph>
++      </message>
++      <message name="IDS_SHORTCUT_COMMAND_WREN_WORKSPACE" desc="Command name shown on the Settings shortcuts page for switching to a workspace by number.">
++        Workspace <ph name="WORKSPACE_NUMBER">$1<ex>1</ex></ph>
+       </message>
++      <message name="IDS_SHORTCUT_COMMAND_WREN_NEXT_WORKSPACE" desc="Command name shown on the Settings shortcuts page for switching to the next workspace.">
++        Next workspace
++      </message>
++      <message name="IDS_SHORTCUT_COMMAND_WREN_PREVIOUS_WORKSPACE" desc="Command name shown on the Settings shortcuts page for switching to the previous workspace.">
++        Previous workspace
++      </message>
+       <message name="IDS_SHORTCUT_COMMAND_DUPLICATE_TAB" desc="Command name shown on the Settings shortcuts page for duplicating the current tab.">
+         Duplicate tab
+       </message>
+--- a/chrome/browser/ui/browser_shortcuts/browser_shortcut_metadata.cc
++++ b/chrome/browser/ui/browser_shortcuts/browser_shortcut_metadata.cc
+@@ -138,6 +138,28 @@
+       return Label(IDS_SHORTCUT_COMMAND_SELECT_PREVIOUS_TAB);
+     case IDC_SELECT_LAST_TAB:
+       return Label(IDS_SHORTCUT_COMMAND_SELECT_LAST_TAB);
++    case IDC_WREN_WORKSPACE_1 + 0:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_WORKSPACE, u"1");
++    case IDC_WREN_WORKSPACE_1 + 1:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_WORKSPACE, u"2");
++    case IDC_WREN_WORKSPACE_1 + 2:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_WORKSPACE, u"3");
++    case IDC_WREN_WORKSPACE_1 + 3:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_WORKSPACE, u"4");
++    case IDC_WREN_WORKSPACE_1 + 4:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_WORKSPACE, u"5");
++    case IDC_WREN_WORKSPACE_1 + 5:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_WORKSPACE, u"6");
++    case IDC_WREN_WORKSPACE_1 + 6:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_WORKSPACE, u"7");
++    case IDC_WREN_WORKSPACE_1 + 7:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_WORKSPACE, u"8");
++    case IDC_WREN_WORKSPACE_1 + 8:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_WORKSPACE, u"9");
++    case IDC_WREN_NEXT_WORKSPACE:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_NEXT_WORKSPACE);
++    case IDC_WREN_PREVIOUS_WORKSPACE:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_PREVIOUS_WORKSPACE);
+     case IDC_SELECT_TAB_0:
+       return Label(IDS_SHORTCUT_COMMAND_SELECT_TAB, u"1");
+     case IDC_SELECT_TAB_1:

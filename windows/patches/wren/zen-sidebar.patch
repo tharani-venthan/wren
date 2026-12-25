@@ -1,0 +1,349 @@
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -191,8 +191,9 @@
+       return 8;
+     case LayoutConstant::kVerticalTabHeight:
+       // Spacious density matches the height of horizontal tabs.
++      // Wren: roomier rows, like Zen's sidebar.
+       return spacious ? GetLayoutConstant(LayoutConstant::kLocationBarHeight)
+-                      : 30;
++                      : 36;
+     case LayoutConstant::kVerticalTabPinnedHeight:
+       // Pinned tabs are square.
+       return GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth);
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+@@ -21,7 +21,7 @@
+ #include "ui/views/view_utils.h"
+ 
+ namespace {
+-constexpr int kTabVerticalPadding = 2;
++constexpr int kTabVerticalPadding = 4;  // Wren: was 2.
+ }  // namespace
+ 
+ UnpinnedTabContainerViewVerticalLayout::
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+@@ -20,7 +20,7 @@
+ namespace {
+ constexpr int kIconDesignWidth = 16;
+ constexpr int kTitleMinWidth = 10;
+-constexpr int kHorizontalInset = 7;
++constexpr int kHorizontalInset = 10;  // Wren: was 7.
+ constexpr int kDefaultPadding = 4;
+ }  // namespace
+ 
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ 
++#include "chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h"
++
+ #include <algorithm>
+ #include <optional>
+ #include <utility>
+@@ -175,6 +177,15 @@
+       gfx::Insets::TLBR(kBottomContainerGap, region_horizontal_padding,
+                         0, region_horizontal_padding));
+ 
++  // Wren: workspaces bar, pinned to the bottom of the sidebar as in Zen (the
++  // container above takes up the remaining height).
++  auto* workspaces = content_area_view_->AddChildView(
++      std::make_unique<WrenWorkspaceSwitcher>(browser_view->browser()));
++  workspaces->SetProperty(
++      views::kMarginsKey,
++      gfx::Insets::TLBR(4, region_horizontal_padding, 6,
++                        region_horizontal_padding));
++
+   gemini_button_ =
+       content_area_view_->AddChildView(std::make_unique<views::View>());
+ 
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h
+@@ -13,7 +13,6 @@
+ class BrowserWindowInterface;
+ class ExpandOnHoverLock;
+ class VerticalNewTabButton;
+-class WrenWorkspaceSwitcher;
+ 
+ namespace actions {
+ class ActionItem;
+@@ -47,7 +46,6 @@
+ 
+   raw_ptr<BrowserWindowInterface> browser_ = nullptr;
+   raw_ptr<VerticalNewTabButton> new_tab_button_ = nullptr;
+-  raw_ptr<WrenWorkspaceSwitcher> workspace_switcher_ = nullptr;
+   base::CallbackListSubscription collapsed_state_change_subscription_;
+   base::CallbackListSubscription new_tab_button_pressed_subscription_;
+ 
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+@@ -9,7 +9,6 @@
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_new_tab_button.h"
+-#include "chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/views/view_class_properties.h"
+ 
+@@ -35,9 +34,6 @@
+           record_new_tab_button_pressed);
+ 
+   new_tab_button_ = AddChildView(std::move(new_tab_button));
+-  // Wren: workspace switcher, next to New tab.
+-  workspace_switcher_ =
+-      AddChildView(std::make_unique<WrenWorkspaceSwitcher>(browser_));
+ 
+   OnCollapseStateChanged(state_controller->GetCollapseState());
+   collapsed_state_change_subscription_ =
+@@ -87,10 +83,6 @@
+   auto orientation = collapsed ? views::LayoutOrientation::kVertical
+                                : views::LayoutOrientation::kHorizontal;
+ 
+-  if (workspace_switcher_) {
+-    workspace_switcher_->SetCollapsed(collapsed);
+-  }
+-
+   // Setting button's layout based on collapsed state
+   SetOrientation(orientation);
+   SetCrossAxisAlignment(collapsed ? views::LayoutAlignment::kStretch
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h
+@@ -8,6 +8,7 @@
+ #include <memory>
+ #include <vector>
+ 
++#include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+@@ -31,8 +32,9 @@
+ // restore saves them. Tabs in hidden workspaces are background tabs, so
+ // Chromium freezes and discards them as usual, which keeps memory down.
+ //
+-// This view is the switcher at the bottom of the vertical tab strip: one
+-// button per workspace, the current one highlighted, and a button to add one.
++// This view is the bar pinned to the bottom of the vertical tab strip, as in
++// Zen: a dot per workspace with the current one shown by its initial, and a +
++// to add one.
+ class WrenWorkspaceSwitcher : public views::View,
+                               public views::ContextMenuController,
+                               public ui::SimpleMenuModel::Delegate,
+@@ -85,6 +87,7 @@
+ 
+   raw_ptr<BrowserWindowInterface> browser_;
+   bool collapsed_ = false;
++  base::CallbackListSubscription collapse_subscription_;
+   std::unique_ptr<ui::SimpleMenuModel> menu_model_;
+   std::unique_ptr<views::MenuRunner> menu_runner_;
+   base::ScopedObservation<views::Widget, views::WidgetObserver>
+--- a/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
++++ b/chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.cc
+@@ -26,11 +26,19 @@
+ #include "components/prefs/pref_service.h"
+ #include "third_party/icu/source/common/unicode/utf16.h"
+ #include "ui/base/base_window.h"
++#include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/color/color_id.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "components/vector_icons/vector_icons.h"
+ #include "ui/base/models/image_model.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/point_f.h"
++#include "ui/gfx/geometry/rect_f.h"
+ #include "ui/views/background.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+@@ -101,6 +109,52 @@
+   keep->GetWindow()->Activate();
+ }
+ 
++// A workspace that isn't on screen: a small dot, a little bigger on hover.
++class WorkspaceDot : public views::Button {
++  METADATA_HEADER(WorkspaceDot, views::Button)
++
++ public:
++  // `current` draws the dot on a soft pill: the workspace on screen.
++  WorkspaceDot(PressedCallback callback, bool current)
++      : views::Button(std::move(callback)), current_(current) {
++    SetPreferredSize(gfx::Size(current ? kButtonSize : 18, kButtonSize));
++  }
++
++  void OnThemeChanged() override {
++    views::Button::OnThemeChanged();
++    SchedulePaint();  // Colours come from the theme at paint time.
++  }
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const ui::ColorProvider* colors = GetColorProvider();
++    if (!colors) {
++      return;
++    }
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    if (current_) {
++      flags.setColor(colors->GetColor(kColorTabBackgroundActiveFrameActive));
++      const gfx::RectF pill(0, 2, width(), height() - 4);
++      canvas->DrawRoundRect(pill, pill.height() / 2.0f, flags);
++      flags.setColor(colors->GetColor(kColorTabForegroundActiveFrameActive));
++      canvas->DrawCircle(gfx::PointF(width() / 2.0f, height() / 2.0f), 3.5f,
++                         flags);
++      return;
++    }
++    const SkColor color =
++        colors->GetColor(kColorTabForegroundInactiveFrameActive);
++    flags.setColor(SkColorSetA(color, GetState() == STATE_HOVERED ? 0xFF : 0x99));
++    canvas->DrawCircle(gfx::PointF(width() / 2.0f, height() / 2.0f),
++                       GetState() == STATE_HOVERED ? 4.0f : 3.0f, flags);
++  }
++
++ private:
++  const bool current_;
++};
++
++BEGIN_METADATA(WorkspaceDot)
++END_METADATA
++
+ std::u16string Initial(const std::string& title) {
+   std::u16string name = base::UTF8ToUTF16(title);
+   if (name.empty()) {
+@@ -115,11 +169,28 @@
+ 
+ WrenWorkspaceSwitcher::WrenWorkspaceSwitcher(BrowserWindowInterface* browser)
+     : browser_(browser) {
+-  SetLayoutManager(std::make_unique<views::BoxLayout>(
+-      views::BoxLayout::Orientation::kHorizontal, gfx::Insets(),
+-      kButtonSpacing));
++  auto layout = std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(4, 2),
++      kButtonSpacing);
++  layout->set_cross_axis_alignment(
++      views::BoxLayout::CrossAxisAlignment::kCenter);
++  SetLayoutManager(std::move(layout));
+   set_context_menu_controller(this);
+ 
++  // Hidden while the sidebar is collapsed to icons.
++  if (auto* state = tabs::VerticalTabStripStateController::From(browser_)) {
++    collapsed_ = state->GetCollapseState() !=
++                 tabs::VerticalTabStripCollapseState::kExpanded;
++    collapse_subscription_ = state->RegisterOnCollapseChanged(
++        base::BindRepeating(
++            [](WrenWorkspaceSwitcher* self,
++               tabs::VerticalTabStripCollapseState collapse_state) {
++              self->SetCollapsed(collapse_state !=
++                                 tabs::VerticalTabStripCollapseState::kExpanded);
++            },
++            base::Unretained(this)));
++  }
++
+   static base::NoDestructor<base::CallbackListSubscription> restored(
+       SessionRestore::RegisterOnSessionRestoredCallback(
+           base::BindRepeating(&OnSessionRestored)));
+@@ -203,54 +274,66 @@
+ 
+ void WrenWorkspaceSwitcher::Rebuild() {
+   RemoveAllChildViews();
++  auto* layout = static_cast<views::BoxLayout*>(GetLayoutManager());
+   const std::vector<BrowserWindowInterface*> workspaces =
+       GetWorkspaces(browser_);
+ 
+-  // With a single, unnamed window there are no workspaces yet: just offer to
+-  // add one.
+-  if (workspaces.size() > 1 || !TitleOf(browser_).empty()) {
+-    size_t button_count = 0;
+-    for (BrowserWindowInterface* workspace : workspaces) {
+-      const std::string& title = TitleOf(workspace);
+-      auto button = std::make_unique<views::LabelButton>(
+-          base::BindRepeating(
+-              [](BrowserWindowInterface* from, BrowserWindowInterface* to) {
+-                WrenWorkspaceSwitcher::SwitchWorkspace(from, to);
+-              },
+-              browser_, workspace),
+-          Initial(title));
+-      const size_t position = button_count++;
+-      std::u16string tooltip =
+-          title.empty() ? u"This window" : base::UTF8ToUTF16(title);
++  // Zen-style: the workspaces sit in the middle of the bar, + on the right.
++  layout->SetFlexForView(AddChildView(std::make_unique<views::View>()), 1);
++
++  size_t position = 0;
++  for (BrowserWindowInterface* workspace : workspaces) {
++    const std::string& title = TitleOf(workspace);
++    std::u16string tooltip =
++        title.empty() ? u"This workspace" : base::UTF8ToUTF16(title);
+ #if BUILDFLAG(IS_MAC)
+-      if (position < 9) {
+-        tooltip += u"  (⌃" + base::NumberToString16(position + 1) + u")";
+-      }
++    if (position < 9) {
++      tooltip += u"  (⌃" + base::NumberToString16(position + 1) + u")";
++    }
+ #endif
+-      button->SetTooltipText(tooltip);
+-      button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+-      // The tab strip is see-through; subpixel text needs an opaque layer.
+-      button->SetTextSubpixelRenderingEnabled(false);
+-      button->SetMinSize(gfx::Size(kButtonSize, kButtonSize));
+-      button->SetMaxSize(gfx::Size(kButtonSize, kButtonSize));
+-      if (workspace == browser_) {
+-        button->SetBackground(views::CreateRoundedRectBackground(
+-            ui::kColorSysTonalContainer, kButtonSize / 2.0f));
+-      }
+-      button->set_context_menu_controller(this);
+-      AddChildView(std::move(button));
++    ++position;
++    auto switch_to = base::BindRepeating(
++        [](BrowserWindowInterface* from, BrowserWindowInterface* to) {
++          WrenWorkspaceSwitcher::SwitchWorkspace(from, to);
++        },
++        browser_, workspace);
++    if (workspace == browser_ && title.empty()) {
++      // The current workspace, still unnamed: a dot on a soft pill.
++      auto current = std::make_unique<WorkspaceDot>(switch_to, true);
++      current->SetTooltipText(tooltip);
++      current->set_context_menu_controller(this);
++      AddChildView(std::move(current));
++    } else if (workspace == browser_) {
++      // The current workspace: its initial in a soft pill.
++      auto current =
++          std::make_unique<views::LabelButton>(switch_to, Initial(title));
++      current->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++      current->SetTextSubpixelRenderingEnabled(false);
++      current->SetMinSize(gfx::Size(kButtonSize, kButtonSize - 4));
++      current->SetMaxSize(gfx::Size(kButtonSize, kButtonSize - 4));
++      current->SetBackground(views::CreateRoundedRectBackground(
++          kColorTabBackgroundActiveFrameActive, (kButtonSize - 4) / 2.0f));
++      current->SetTooltipText(tooltip);
++      current->set_context_menu_controller(this);
++      AddChildView(std::move(current));
++    } else {
++      // Other workspaces: a dot each.
++      auto dot = std::make_unique<WorkspaceDot>(switch_to, false);
++      dot->SetTooltipText(tooltip);
++      dot->set_context_menu_controller(this);
++      AddChildView(std::move(dot));
+     }
+   }
+ 
++  layout->SetFlexForView(AddChildView(std::make_unique<views::View>()), 1);
++
+   auto add = std::make_unique<views::LabelButton>(
+       base::BindRepeating(&WrenWorkspaceSwitcher::NewWorkspace,
+                           base::Unretained(this)),
+       std::u16string());
+-  // A windows icon, so it isn't mistaken for "New tab".
+   add->SetImageModel(views::Button::STATE_NORMAL,
+                      ui::ImageModel::FromVectorIcon(
+-                         vector_icons::kDesktopWindowsIcon,
+-                         kColorTabForegroundInactiveFrameActive, 16));
++                         kAddIcon, kColorTabForegroundInactiveFrameActive, 16));
+   add->SetTooltipText(u"New workspace");
+   add->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+   add->SetTextSubpixelRenderingEnabled(false);

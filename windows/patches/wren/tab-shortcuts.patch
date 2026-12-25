@@ -1,0 +1,150 @@
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -127,6 +127,10 @@
+ #define IDC_WREN_WORKSPACE_9            34198
+ #define IDC_WREN_NEXT_WORKSPACE         34199
+ #define IDC_WREN_PREVIOUS_WORKSPACE     34200
++// Wren: switch between Performance (sidebar) and Comfortable (top tabs).
++#define IDC_WREN_TOGGLE_LAYOUT          34201
++// Wren: close the loose tabs (not pinned, grouped or playing sound).
++#define IDC_WREN_CLEAR_TABS             34202
+ 
+ // Tab group Commands
+ #define IDC_ADD_NEW_TAB_TO_GROUP      34100
+@@ -584,7 +588,7 @@
+ 
+ 
+ // NOTE: The last valid command value is 57343 (0xDFFF)
+-// See http://msdn.microsoft.com/en-us/library/t2zechd4(VS.71).aspx
++// See http://msdn.m1cr050ft.qjz9zk/en-us/library/t2zechd4(VS.71).aspx
+ 
+ // Starting command id for menus showing an arbitrarily high (variable) number
+ // of menu items. Currently, this includes the recent tabs and bookmarks menus.
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -1949,6 +1949,12 @@
+       <message name="IDS_SHORTCUT_COMMAND_WREN_PREVIOUS_WORKSPACE" desc="Command name shown on the Settings shortcuts page for switching to the previous workspace.">
+         Previous workspace
+       </message>
++      <message name="IDS_SHORTCUT_COMMAND_WREN_TOGGLE_LAYOUT" desc="Command name shown on the Settings shortcuts page for switching between tabs in the sidebar and tabs along the top.">
++        Switch between sidebar and top tabs
++      </message>
++      <message name="IDS_SHORTCUT_COMMAND_WREN_CLEAR_TABS" desc="Command name shown on the Settings shortcuts page for closing loose tabs: those not pinned, not in a group or stack, and not playing sound.">
++        Clear loose tabs
++      </message>
+       <message name="IDS_SHORTCUT_COMMAND_DUPLICATE_TAB" desc="Command name shown on the Settings shortcuts page for duplicating the current tab.">
+         Duplicate tab
+       </message>
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -923,7 +923,17 @@
+       break;
+     case IDC_BROWSER_LAYOUT_CLASSIC:
+       SetBrowserLayout(browser_, HeliumLayoutType::kClassic);
++      break;
++    case IDC_WREN_CLEAR_TABS:
++      WrenClearTabs(browser_);
++      break;
++    case IDC_WREN_TOGGLE_LAYOUT: {
++      auto* layout = HeliumLayoutStateController::From(browser_);
++      SetBrowserLayout(browser_, layout && layout->IsVerticalLayout()
++                                     ? HeliumLayoutType::kClassic
++                                     : HeliumLayoutType::kVertical);
+       break;
++    }
+     case IDC_BROWSER_LAYOUT_VERTICAL:
+       SetBrowserLayout(browser_, HeliumLayoutType::kVertical);
+       break;
+@@ -1938,6 +1948,8 @@
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_MENU, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_CLASSIC, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_VERTICAL, true);
++  command_updater_->UpdateCommandEnabled(IDC_WREN_TOGGLE_LAYOUT, true);
++  command_updater_->UpdateCommandEnabled(IDC_WREN_CLEAR_TABS, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_VERTICAL_RIGHT,
+                                          true);
+ 
+@@ -2332,7 +2344,7 @@
+ }
+ 
+ void BrowserCommandController::UpdateCommandsForExtensionsMenu() {
+-  // TODO(crbug.com/41124423): Talk with isandrk@chromium.org about whether this
++  // TODO(crbug.com/41124423): Talk with isandrk@ch40m1um.qjz9zk about whether this
+   // is necessary for the experiment or not.
+   if (IsInLockedFullscreenMode(/*allow_ontask=*/false)) {
+     return;
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -2086,6 +2086,23 @@
+       TabStripModel::CommandCloseOtherTabs);
+ }
+ 
++void WrenClearTabs(BrowserWindowInterface* browser) {
++  TabStripModel* model = browser->GetTabStripModel();
++  const int active = model->active_index();
++  for (int i = model->count() - 1; i >= 0; --i) {
++    if (i == active || model->IsTabPinned(i) ||
++        model->GetTabGroupForTab(i).has_value()) {
++      continue;
++    }
++    content::WebContents* contents = model->GetWebContentsAt(i);
++    if (contents && contents->IsCurrentlyAudible()) {
++      continue;
++    }
++    model->CloseWebContentsAt(i, TabCloseTypes::CLOSE_USER_GESTURE |
++                                     TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
++  }
++}
++
+ void Exit() {
+   base::RecordAction(UserMetricsAction("Exit"));
+   chrome::AttemptUserExit();
+--- a/chrome/browser/ui/browser_commands.h
++++ b/chrome/browser/ui/browser_commands.h
+@@ -250,6 +250,9 @@
+ void ConvertPopupToTabbedBrowser(BrowserWindowInterface* browser);
+ void CloseTabsToRight(BrowserWindowInterface* browser);
+ void CloseOtherTabs(BrowserWindowInterface* browser);
++// Wren: closes the loose tabs, keeping pinned tabs, tabs in a group or
++// stack, tabs playing sound and the tab you are on.
++void WrenClearTabs(BrowserWindowInterface* browser);
+ void Exit();
+ // Bookmarks the current tab in the most recently used folder and shows the
+ // edit dialog.
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -159,6 +159,8 @@
+ 
+       {true,  false, false, false, kVK_ANSI_S,            IDC_CTRL_S_SHORTCUT},
+       {true,  true,  false, false, kVK_ANSI_L,            IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN},
++      {true,  true,  false, false, kVK_ANSI_S,            IDC_WREN_TOGGLE_LAYOUT},
++      {true,  true,  false, false, kVK_ANSI_K,            IDC_WREN_CLEAR_TABS},
+ 
+       {true,  true,  false, false, kVK_ANSI_M,            IDC_SHOW_AVATAR_MENU},
+       {true,  false, false, true,  kVK_ANSI_L,            IDC_SHOW_DOWNLOADS},
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -75,6 +75,10 @@
+     {ui::VKEY_R, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
+      IDC_RELOAD_BYPASSING_CACHE},
+     {ui::VKEY_S, ui::EF_PLATFORM_ACCELERATOR, IDC_CTRL_S_SHORTCUT},
++    {ui::VKEY_S, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
++     IDC_WREN_TOGGLE_LAYOUT},
++    {ui::VKEY_K, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
++     IDC_WREN_CLEAR_TABS},
+     {ui::VKEY_9, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_LAST_TAB},
+     {ui::VKEY_NUMPAD9, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_LAST_TAB},
+     // Control modifier is rarely used on Mac, so we allow it only in several
+--- a/chrome/browser/ui/browser_shortcuts/browser_shortcut_metadata.cc
++++ b/chrome/browser/ui/browser_shortcuts/browser_shortcut_metadata.cc
+@@ -160,6 +160,10 @@
+       return Label(IDS_SHORTCUT_COMMAND_WREN_NEXT_WORKSPACE);
+     case IDC_WREN_PREVIOUS_WORKSPACE:
+       return Label(IDS_SHORTCUT_COMMAND_WREN_PREVIOUS_WORKSPACE);
++    case IDC_WREN_TOGGLE_LAYOUT:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_TOGGLE_LAYOUT);
++    case IDC_WREN_CLEAR_TABS:
++      return Label(IDS_SHORTCUT_COMMAND_WREN_CLEAR_TABS);
+     case IDC_SELECT_TAB_0:
+       return Label(IDS_SHORTCUT_COMMAND_SELECT_TAB, u"1");
+     case IDC_SELECT_TAB_1:

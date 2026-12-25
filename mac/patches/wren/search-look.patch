@@ -1,0 +1,31 @@
+--- a/chrome/browser/ui/color/material_chrome_color_mixer.cc
++++ b/chrome/browser/ui/color/material_chrome_color_mixer.cc
+@@ -561,13 +561,12 @@ void AddMaterialChromeColorMixer(ui::Col
+ 
+   // Custom themes retain their frame colors because they skip these overrides.
+   mixer[ui::kColorFrameInactive] = {ui::kColorFrameActive};
+-  if (!dark_mode) {
+-    mixer[ui::kColorFrameActive] = {ui::kColorSysBase};
+-  }
++  // Wren: the neutral grey frame from Search, with the page as a card on it.
++  mixer[ui::kColorFrameActive] = {dark_mode ? SkColorSetRGB(0x13, 0x13, 0x13)
++                                            : SkColorSetRGB(0xF3, 0xF3, 0xF3)};
+ 
+   // Toolbar colors.
+-  mixer[kColorToolbar] = {dark_mode ? ui::kColorFrameActive
+-                                    : ui::kColorSysBase};
++  mixer[kColorToolbar] = {ui::kColorFrameActive};
+   mixer[kColorToolbarButtonBackgroundHighlightedDefault] = {
+       ui::kColorSysStateHoverOnSubtle};
+   mixer[kColorToolbarButtonBorder] = {ui::kColorSysOutline};
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -36,7 +36,7 @@ void RegisterProfilePrefs(user_prefs::Pr
+                              base::Time());
+ 
+   registry->RegisterIntegerPref(prefs::kHeliumLayout,
+-                                std::to_underlying(HeliumLayoutType::kClassic));
++                                std::to_underlying(HeliumLayoutType::kVertical));
+   registry->RegisterBooleanPref(prefs::kHeliumVerticalRightAligned, false);
+   registry->RegisterBooleanPref(prefs::kHeliumZenMode, false);
+   registry->RegisterBooleanPref(prefs::kHeliumZenModeSidebarPinned, false);

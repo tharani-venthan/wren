@@ -1,0 +1,78 @@
+name: Mac turn
+on:
+  workflow_call:
+    inputs:
+      resume: { type: boolean, default: true }
+      try_minutes: { type: number, default: 0 }
+    outputs:
+      status: { value: "${{ jobs.turn.outputs.status }}" }
+permissions:
+  contents: read
+defaults:
+  run: { shell: bash }
+jobs:
+  turn:
+    runs-on: macos-26
+    timeout-minutes: 358
+    env:
+      WREN_TEST_BUILD: "1"
+      WREN_TRY_MINUTES: ${{ inputs.try_minutes }}
+      WREN_ARCH: arm64
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - run: echo "WREN_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, persist-credentials: false }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - name: Make room and set up the tools
+        run: |
+          sudo mdutil -a -i off || true
+          keep="$(readlink -f /Applications/Xcode_26.5.app)"
+          sudo mv "$keep" /Applications/keep.app
+          sudo rm -rf /Applications/Xcode* "$ANDROID_HOME"
+          sudo mv /Applications/keep.app /Applications/Xcode_26.app
+          sudo xcode-select --switch /Applications/Xcode_26.app
+          sudo xcrun simctl delete all || true
+          xcodebuild -downloadComponent MetalToolchain
+          brew install --quiet coreutils zstd
+          pip3 install --quiet requests pillow dmgbuild==1.6.5
+          df -h /
+      - if: ${{ !inputs.resume }}
+        name: Get the source and put Wren's changes on it
+        run: mac/ci/stage.sh prepare
+      - if: inputs.resume
+        uses: actions/download-artifact@v4
+        with: { name: mac-progress, path: "${{ runner.temp }}/save" }
+      - if: inputs.resume
+        run: mac/ci/stage.sh load
+      - name: Build
+        id: build
+        run: mac/ci/stage.sh build
+      - if: steps.build.outputs.status == 'running'
+        run: mac/ci/stage.sh save
+      - if: steps.build.outputs.status == 'running'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-progress
+          path: ${{ runner.temp }}/save
+          overwrite: true
+          compression-level: 0
+          retention-days: 1
+      - if: steps.build.outputs.status == 'finished'
+        name: Test the app and make the disk image
+        run: mac/ci/package.sh "$PWD/mac/build/src/out/Default" "$PWD/ready"
+      - if: steps.build.outputs.status == 'finished'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wren-mac
+          path: ready
+          compression-level: 0
+          retention-days: 14
+      # A finished app is kept if a later check fails, so the build isn't lost.
+      - if: failure() && steps.build.outputs.status == 'finished'
+        run: mkdir -p "$RUNNER_TEMP/app" && tar -C mac/build/src/out/Default -cf - Wren.app | zstd -q -6 -T0 -o "$RUNNER_TEMP/app/Wren.app.tar.zst"
+      - if: failure() && steps.build.outputs.status == 'finished'
+        uses: actions/upload-artifact@v4
+        with: { name: mac-app-unchecked, path: "${{ runner.temp }}/app", compression-level: 0, retention-days: 3 }

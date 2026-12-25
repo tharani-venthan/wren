@@ -1,0 +1,400 @@
+--- /dev/null
++++ b/components/helium_onboarding/src/pages/Style.svelte
+@@ -0,0 +1,332 @@
++<script lang="ts">
++    // Wren: "Choose your style" — layout, look and corners, saved as soon as
++    // they are picked. Everything here can be changed later in Settings →
++    // Appearance.
++    import WrenLogo from "../components/WrenLogo.svelte";
++    import PageHeader from "../components/PageHeader.svelte";
++    import { currentPage } from "../lib/onboarding-flow";
++    import { preferences, setPref, setWrenPref } from "../lib/browser";
++
++    const visible = $derived($currentPage === "Style");
++
++    // HeliumLayoutType: 0 classic, 1 compact, 2 vertical.
++    const layouts = [
++        {
++            value: 2,
++            name: "Sidebar",
++            desc: "Tabs down the side, with workspaces. Like Arc and Search.",
++            preview: "sidebar",
++        },
++        {
++            value: 0,
++            name: "Classic",
++            desc: "Tabs on top, with two-row tab stacks. Like Vivaldi.",
++            preview: "classic",
++        },
++        {
++            value: 1,
++            name: "Compact",
++            desc: "Tabs and address bar in one row. The most room for pages.",
++            preview: "compact",
++        },
++    ];
++
++    type Look = {
++        name: string;
++        swatch: [string, string];
++        values: Record<string, string | number | boolean> | null;
++    };
++    const looks: Look[] = [
++        { name: "System", swatch: ["#f3f3f3", "#131313"], values: null },
++        {
++            name: "Light",
++            swatch: ["#f3f3f3", "#d8d8dc"],
++            values: {
++                "wren.theme.background": "#f3f3f3",
++                "wren.theme.foreground": "#1f1f1f",
++                "wren.theme.highlight": "#2f6fde",
++                "wren.theme.accent": "#d8d8dc",
++                "wren.theme.coloring_mode": 0,
++                "wren.theme.accent_from_page": false,
++            },
++        },
++        {
++            name: "Dark",
++            swatch: ["#1c1c1e", "#3a3a3c"],
++            values: {
++                "wren.theme.background": "#1c1c1e",
++                "wren.theme.foreground": "#f2f2f2",
++                "wren.theme.highlight": "#4d8df6",
++                "wren.theme.accent": "#3a3a3c",
++                "wren.theme.coloring_mode": 0,
++                "wren.theme.accent_from_page": false,
++            },
++        },
++        {
++            name: "Dark-Side",
++            swatch: ["#242424", "#c91616"],
++            values: {
++                "wren.theme.background": "#242424",
++                "wren.theme.foreground": "#ffffff",
++                "wren.theme.highlight": "#006ed7",
++                "wren.theme.accent": "#c91616",
++                "wren.theme.coloring_mode": 2,
++                "wren.theme.accent_from_page": true,
++            },
++        },
++        {
++            name: "Paper",
++            swatch: ["#f4efe6", "#d9822b"],
++            values: {
++                "wren.theme.background": "#f4efe6",
++                "wren.theme.foreground": "#2b2620",
++                "wren.theme.highlight": "#b55d2a",
++                "wren.theme.accent": "#d9822b",
++                "wren.theme.coloring_mode": 1,
++                "wren.theme.accent_from_page": false,
++            },
++        },
++    ];
++
++    let chosenLook = $state("System");
++    const layout = $derived(($preferences as any)["browser.layout"] ?? 2);
++    const rounded = $derived(
++        ($preferences as any)["browser.rounded_frame"] ?? true,
++    );
++
++    const chooseLook = async (look: Look) => {
++        chosenLook = look.name;
++        if (!look.values) {
++            await setWrenPref("wren.theme.enabled", false);
++            return;
++        }
++        for (const [key, value] of Object.entries(look.values)) {
++            await setWrenPref(key, value);
++        }
++        await setWrenPref("wren.theme.enabled", true);
++    };
++</script>
++
++<div id="style-page" class="onboarding-page" class:visible>
++    <div class="scrollable-page">
++        <PageHeader
++            title="Choose your style"
++            subtitle={"Pick a layout and a look. You can change both any time in Settings → Appearance."}
++            Icon={WrenLogo}
++        />
++
++        <div class="page-content style-content">
++            <div class="group">
++                <div class="group-title">Layout</div>
++                <div class="layouts">
++                    {#each layouts as item}
++                        <button
++                            class="choice layout"
++                            class:selected={layout === item.value}
++                            onclick={() => setPref("browser.layout" as any, item.value as any)}
++                        >
++                            <div
++                                class="preview"
++                                class:classic={item.preview === "classic"}
++                                class:compact={item.preview === "compact"}
++                                class:sidebar={item.preview === "sidebar"}
++                                aria-hidden="true"
++                            >
++                                <div class="p-tabs"><span></span><span></span><span></span></div>
++                                <div class="p-toolbar"></div>
++                                <div class="p-side"><span></span><span></span><span></span></div>
++                                <div class="p-page"></div>
++                            </div>
++                            <div class="choice-name">{item.name}</div>
++                            <div class="choice-desc">{item.desc}</div>
++                        </button>
++                    {/each}
++                </div>
++            </div>
++
++            <div class="group">
++                <div class="group-title">Look</div>
++                <div class="chips">
++                    {#each looks as look}
++                        <button
++                            class="choice chip"
++                            class:selected={chosenLook === look.name}
++                            onclick={() => chooseLook(look)}
++                        >
++                            <span class="swatch" style="background:{look.swatch[0]}"></span>
++                            <span class="swatch" style="background:{look.swatch[1]}"></span>
++                            {look.name}
++                        </button>
++                    {/each}
++                </div>
++            </div>
++
++            <div class="group">
++                <div class="group-title">Corners</div>
++                <div class="chips">
++                    <button
++                        class="choice chip"
++                        class:selected={rounded}
++                        onclick={() => setPref("browser.rounded_frame" as any, true as any)}
++                    >
++                        <span class="corner rounded"></span> Rounded
++                    </button>
++                    <button
++                        class="choice chip"
++                        class:selected={!rounded}
++                        onclick={() => setPref("browser.rounded_frame" as any, false as any)}
++                    >
++                        <span class="corner sharp"></span> Sharp
++                    </button>
++                </div>
++            </div>
++        </div>
++    </div>
++</div>
++
++<style>
++    .style-content {
++        gap: 28px;
++        align-items: stretch;
++        text-align: left;
++    }
++
++    .group-title {
++        font-weight: 600;
++        opacity: 0.7;
++        margin-bottom: 10px;
++    }
++
++    .layouts {
++        display: grid;
++        grid-template-columns: repeat(3, 1fr);
++        gap: 12px;
++    }
++
++    .choice {
++        font: inherit;
++        color: inherit;
++        cursor: pointer;
++        border: 1.5px solid rgba(127, 127, 127, 0.25);
++        background: rgba(127, 127, 127, 0.08);
++        transition: border-color 0.15s, background 0.15s;
++    }
++
++    .choice:hover {
++        background: rgba(127, 127, 127, 0.14);
++    }
++
++    .choice.selected {
++        border-color: currentColor;
++        background: rgba(127, 127, 127, 0.18);
++    }
++
++    .layout {
++        border-radius: 14px;
++        padding: 10px;
++        text-align: left;
++        display: flex;
++        flex-direction: column;
++        gap: 6px;
++    }
++
++    .choice-name {
++        font-weight: 600;
++    }
++
++    .choice-desc {
++        font-size: 12px;
++        opacity: 0.7;
++        line-height: 1.35;
++    }
++
++    /* Little window sketches. */
++    .preview {
++        position: relative;
++        align-self: stretch;
++        width: 100%;
++        height: 72px;
++        border-radius: 8px;
++        background: rgba(127, 127, 127, 0.18);
++        overflow: hidden;
++    }
++
++    .preview > div {
++        position: absolute;
++        display: flex;
++        gap: 3px;
++    }
++
++    .preview span {
++        display: block;
++        background: rgba(127, 127, 127, 0.45);
++        border-radius: 3px;
++    }
++
++    .p-page {
++        background: rgba(255, 255, 255, 0.55);
++        border-radius: 5px;
++    }
++
++    .classic .p-tabs { left: 6px; top: 5px; right: 6px; height: 9px; }
++    .classic .p-tabs span { width: 22px; }
++    .classic .p-toolbar { left: 6px; right: 6px; top: 17px; height: 9px;
++                          background: rgba(127, 127, 127, 0.35); border-radius: 3px; }
++    .classic .p-side { display: none; }
++    .classic .p-page { left: 6px; right: 6px; top: 30px; bottom: 6px; }
++
++    .compact .p-tabs { left: 46px; top: 6px; right: 6px; height: 10px; }
++    .compact .p-tabs span { width: 18px; }
++    .compact .p-toolbar { left: 6px; top: 6px; width: 36px; height: 10px;
++                          background: rgba(127, 127, 127, 0.35); border-radius: 3px; }
++    .compact .p-side { display: none; }
++    .compact .p-page { left: 6px; right: 6px; top: 20px; bottom: 6px; }
++
++    .sidebar .p-tabs { display: none; }
++    .sidebar .p-side { left: 6px; top: 6px; bottom: 6px; width: 30px;
++                       flex-direction: column; }
++    .sidebar .p-side span { height: 7px; }
++    .sidebar .p-toolbar { left: 40px; right: 6px; top: 6px; height: 9px;
++                          background: rgba(127, 127, 127, 0.35); border-radius: 3px; }
++    .sidebar .p-page { left: 40px; right: 6px; top: 19px; bottom: 6px; }
++
++    .chips {
++        display: flex;
++        flex-wrap: wrap;
++        gap: 8px;
++    }
++
++    .chip {
++        border-radius: 999px;
++        padding: 7px 14px 7px 10px;
++        display: inline-flex;
++        align-items: center;
++        gap: 5px;
++    }
++
++    .swatch {
++        width: 13px;
++        height: 13px;
++        border-radius: 50%;
++        border: 1px solid rgba(127, 127, 127, 0.5);
++    }
++
++    .corner {
++        width: 14px;
++        height: 11px;
++        border: 2px solid currentColor;
++        border-right: none;
++        border-bottom: none;
++        margin-right: 2px;
++    }
++
++    .corner.rounded {
++        border-top-left-radius: 7px;
++    }
++
++    @media (max-width: 640px) {
++        .layouts {
++            grid-template-columns: 1fr;
++        }
++    }
++</style>
+--- a/components/helium_onboarding/src/pages/index.ts
++++ b/components/helium_onboarding/src/pages/index.ts
+@@ -1,4 +1,5 @@
+ export { default as Welcome } from "./Welcome.svelte";
++export { default as Style } from "./Style.svelte";
+ export { default as HeliumServices } from "./HeliumServices.svelte";
+ export { default as SearchEngine } from "./SearchEngine.svelte";
+ export { default as DataImport } from "./DataImport.svelte";
+--- a/components/helium_onboarding/src/lib/onboarding-flow.ts
++++ b/components/helium_onboarding/src/lib/onboarding-flow.ts
+@@ -10,6 +10,7 @@
+ 
+ export const flow = [
+     "Welcome",
++    "Style",
+     "HeliumServices",
+     "SearchEngine",
+     "DataImport",
+@@ -25,7 +26,13 @@
+     $index => flow[$index]
+ );
+ 
++// Wren: "Use defaults" still asks for a style, then skips to the end.
++export const quickSetup = writable(false);
++
+ const shouldSkip = (page: typeof flow[number]): boolean => {
++    if (get(quickSetup) && page !== "Style" && page !== "Finish") {
++        return true;
++    }
+     switch (page) {
+         case 'DataImport':
+             return platform.is.android;
+--- a/components/helium_onboarding/src/lib/browser/prefs.ts
++++ b/components/helium_onboarding/src/lib/browser/prefs.ts
+@@ -36,6 +36,14 @@
+     await cr.sendWithPromise('setPref', name, value);
+ }
+ 
++// Wren: theme settings live under "wren.theme.", outside Helium's prefs.
++export const setWrenPref = async (
++    name: string,
++    value: string | number | boolean,
++): Promise<void> => {
++    await cr.sendWithPromise('setPref', name, value);
++}
++
+ export const acceptLatestSchema = () => {
+     chrome.send("acceptLatestSchema");
+ }
+--- a/chrome/browser/ui/webui/onboarding/onboarding_handler.cc
++++ b/chrome/browser/ui/webui/onboarding/onboarding_handler.cc
+@@ -273,7 +273,12 @@
+     return RejectJavascriptCallback(callback_id, "pref is not a string");
+   }
+ 
+-  const auto& pref_name = prefs::kHeliumPrefPrefix + args[1].GetString();
++  std::string pref_name = prefs::kHeliumPrefPrefix + args[1].GetString();
++  // Wren: the setup page also chooses a theme, kept under "wren.theme.".
++  if (base::StartsWith(args[1].GetString(), "wren.theme.",
++                       base::CompareCase::SENSITIVE)) {
++    pref_name = args[1].GetString();
++  }
+   auto* pref = pref_service_->FindPreference(pref_name);
+   if (!pref) {
+     return RejectJavascriptCallback(callback_id, pref_name + " does not exist");

@@ -1,0 +1,10 @@
+Wren is built on other people's work:
+
+- Helium, copyright The Helium Authors, GPL-3.0: https://github.com/imputnet/helium,
+  https://github.com/imputnet/helium-macos and https://github.com/imputnet/helium-windows
+- ungoogled-chromium, copyright The ungoogled-chromium Authors, BSD-3-Clause (see mac/LICENSE.ungoogled_chromium)
+- Chromium, copyright The Chromium Authors, BSD-3-Clause and others (chrome://credits in the app)
+- Ardia, copyright 2026 Mantra Patel: https://github.com/ardia-browser/ardia. Wren for Android is based on its Android
+  app, and the desktop setup screen follows its design. Ardia's own source files are Apache-2.0; see android/NOTICE
+
+What Wren changes is in mac/patches/wren, windows/patches/wren, mac/wren, windows/wren and android/README.md.

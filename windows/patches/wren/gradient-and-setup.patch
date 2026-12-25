@@ -1,0 +1,764 @@
+--- a/chrome/browser/ui/webui/onboarding/onboarding_handler.cc
++++ b/chrome/browser/ui/webui/onboarding/onboarding_handler.cc
+@@ -274,9 +274,11 @@
+   }
+ 
+   std::string pref_name = prefs::kHeliumPrefPrefix + args[1].GetString();
+-  // Wren: the setup page also chooses a theme, kept under "wren.theme.".
++  // Wren: the setup page also chooses a theme (kept under "wren.theme.") and
++  // light or dark.
+   if (base::StartsWith(args[1].GetString(), "wren.theme.",
+-                       base::CompareCase::SENSITIVE)) {
++                       base::CompareCase::SENSITIVE) ||
++      args[1].GetString() == "browser.theme.color_scheme2") {
+     pref_name = args[1].GetString();
+   }
+   auto* pref = pref_service_->FindPreference(pref_name);
+--- a/chrome/browser/ui/color/wren_theme.cc
++++ b/chrome/browser/ui/color/wren_theme.cc
+@@ -5,12 +5,15 @@
+ #include "chrome/browser/ui/color/wren_theme.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <map>
+ #include <string>
+ #include <tuple>
++#include <vector>
+ 
+ #include "base/no_destructor.h"
+ #include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "components/pref_registry/pref_registry_syncable.h"
+ #include "components/prefs/pref_service.h"
+@@ -132,6 +135,12 @@
+     mixer[kColorTabForegroundInactiveFrameInactive] = {
+         color_utils::AlphaBlend(on_frame, frame, 0.6f)};
+ 
++    // "New tab" is quieter than the tabs, but always readable.
++    mixer[kColorNewTabButtonCRForegroundFrameActive] = {
++        color_utils::AlphaBlend(on_frame, frame, 0.65f)};
++    mixer[kColorNewTabButtonCRForegroundFrameInactive] = {
++        color_utils::AlphaBlend(on_frame, frame, 0.5f)};
++
+     // Dividers and separators stay neutral, never the accent.
+     mixer[kColorTabDividerFrameActive] = {
+         color_utils::AlphaBlend(on_frame, frame, 0.22f)};
+@@ -242,6 +251,9 @@
+   registry->RegisterStringPref(kIncognitoForeground, "#ffffff");
+   registry->RegisterStringPref(kIncognitoAccent, "#6f4ad8");
+   registry->RegisterIntegerPref(kCornerRadius, kCornerRadiusMax);
++  registry->RegisterStringPref(kGradient, "");
++  registry->RegisterIntegerPref(kGradientAngle, 135);
++  registry->RegisterStringPref(kTexture, "grain");
+ }
+ 
+ bool WantsPageAccent(const PrefService& prefs, bool incognito) {
+@@ -301,6 +313,38 @@
+     supplier = base::MakeRefCounted<WrenThemeSupplier>(spec);
+   }
+   return supplier;
++}
++
++std::vector<SkColor> GradientStops(const PrefService& prefs,
++                                   bool incognito,
++                                   SkColor frame) {
++  std::vector<SkColor> stops;
++  if (incognito || !prefs.GetBoolean(kEnabled)) {
++    return stops;
++  }
++  int r = 0, g = 0, b = 0;
++  for (const std::string& part :
++       base::SplitString(prefs.GetString(kGradient), ",",
++                         base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    if (stops.size() == 3) {
++      break;
++    }
++    stops.push_back(ParseColor(part, SK_ColorGRAY));
++    r += SkColorGetR(stops.back());
++    g += SkColorGetG(stops.back());
++    b += SkColorGetB(stops.back());
++  }
++  if (stops.empty()) {
++    return stops;
++  }
++  const int n = static_cast<int>(stops.size());
++  constexpr int kRounding = 3;
++  if (std::abs(r / n - static_cast<int>(SkColorGetR(frame))) > kRounding ||
++      std::abs(g / n - static_cast<int>(SkColorGetG(frame))) > kRounding ||
++      std::abs(b / n - static_cast<int>(SkColorGetB(frame))) > kRounding) {
++    stops.clear();
++  }
++  return stops;
+ }
+ 
+ }  // namespace wren_theme
+--- a/chrome/browser/ui/color/wren_theme.h
++++ b/chrome/browser/ui/color/wren_theme.h
+@@ -6,6 +6,7 @@
+ #define CHROME_BROWSER_UI_COLOR_WREN_THEME_H_
+ 
+ #include <optional>
++#include <vector>
+ 
+ #include "base/memory/scoped_refptr.h"
+ #include "third_party/skia/include/core/SkColor.h"
+@@ -46,13 +47,21 @@
+ // 0-12: how rounded corners are, as in Vivaldi; 12 is the normal look.
+ inline constexpr char kCornerRadius[] = "wren.theme.corner_radius";
+ inline constexpr int kCornerRadiusMax = 12;
++// Arc-style gradient painted behind the sidebar and tab strip: up to three
++// "#rrggbb" stops separated by commas, or empty for a flat colour.
++inline constexpr char kGradient[] = "wren.theme.gradient";
++// CSS-style angle in degrees: 0 runs bottom to top, 90 left to right.
++inline constexpr char kGradientAngle[] = "wren.theme.gradient_angle";
++// Texture over the gradient: "", "grain", "sand", "denim" or "tweed".
++inline constexpr char kTexture[] = "wren.theme.texture";
+ 
+ inline constexpr const char* kAllPrefs[] = {
+     kEnabled,          kBackground,          kForeground,
+     kHighlight,        kAccent,              kColoringMode,
+     kAccentFromPage,   kAccentSaturationLimit, kContrast,
+     kIncognitoEnabled, kIncognitoBackground, kIncognitoForeground,
+-    kIncognitoAccent,  kCornerRadius,
++    kIncognitoAccent,  kCornerRadius,         kGradient,
++    kGradientAngle,    kTexture,
+ };
+ 
+ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+@@ -77,6 +86,14 @@
+ // Whether the theme for this window wants the page's colour.
+ bool WantsPageAccent(const PrefService& prefs, bool incognito);
+ 
++// The gradient's one to three stops, or empty when there is none to paint.
++// A gradient is saved with its average as the window colour, so it shows only
++// while `frame` (the window's current colour) is still that average: choosing
++// another colour, or a page tinting the window, sets it aside.
++std::vector<SkColor> GradientStops(const PrefService& prefs,
++                                   bool incognito,
++                                   SkColor frame);
++
+ // The colour supplier for `spec`. Identical specs share one supplier, so
+ // windows with the same colours share their colour provider.
+ scoped_refptr<ui::ColorProviderKey::ThemeInitializerSupplier> SupplierFor(
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -241,14 +241,16 @@
+   }
+   for (const char* pref :
+        {"wren.theme.coloring_mode", "wren.theme.accent_saturation_limit",
+-        "wren.theme.contrast", "wren.theme.corner_radius"}) {
++        "wren.theme.contrast", "wren.theme.corner_radius",
++        "wren.theme.gradient_angle"}) {
+     (*s_allowlist)[pref] = settings_api::PrefType::kNumber;
+   }
+   for (const char* pref :
+        {"wren.theme.background", "wren.theme.foreground",
+         "wren.theme.highlight", "wren.theme.accent",
+         "wren.theme.incognito.background", "wren.theme.incognito.foreground",
+-        "wren.theme.incognito.accent"}) {
++        "wren.theme.incognito.accent", "wren.theme.gradient",
++        "wren.theme.texture"}) {
+     (*s_allowlist)[pref] = settings_api::PrefType::kString;
+   }
+   (*s_allowlist)[::prefs::kHeliumZenMode] = settings_api::PrefType::kBoolean;
+--- a/chrome/browser/ui/views/frame/themed_background.cc
++++ b/chrome/browser/ui/views/frame/themed_background.cc
+@@ -4,19 +4,39 @@
+ 
+ #include "chrome/browser/ui/views/frame/themed_background.h"
+ 
++#include <cmath>
++#include <map>
+ #include <optional>
++#include <string>
++#include <vector>
+ 
++#include "base/no_destructor.h"
++#include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_image.h"
++#include "cc/paint/paint_shader.h"
++#include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/themes/theme_properties.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/color/wren_theme.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/top_container_view.h"
+ #include "chrome/browser/ui/views/helium/native_frame_materials.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
+ #include "chrome/grit/theme_resources.h"
++#include "components/prefs/pref_service.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/core/SkCanvas.h"
++#include "third_party/skia/include/core/SkColorFilter.h"
++#include "third_party/skia/include/core/SkMatrix.h"
++#include "third_party/skia/include/core/SkPaint.h"
++#include "third_party/skia/include/effects/SkPerlinNoiseShader.h"
+ #include "ui/base/theme_provider.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/canvas.h"
++#include "ui/views/widget/root_view.h"
++#include "ui/views/widget/widget.h"
+ 
+ namespace {
+ 
+@@ -46,6 +66,55 @@
+   }
+ }
+ 
++// A small seamless tile of grey noise for one of the theme's textures (after
++// Ardia's four), made once and repeated by the GPU.
++struct Texture {
++  cc::PaintImage tile;
++  float strength = 0.f;
++};
++
++const Texture& TextureFor(const std::string& name) {
++  static base::NoDestructor<std::map<std::string, Texture>> cache;
++  auto [it, added] = cache->try_emplace(name);
++  Texture& texture = it->second;
++  if (!added) {
++    return texture;
++  }
++  constexpr int kSide = 256;
++  const SkISize size = SkISize::Make(kSide, kSide);
++  sk_sp<SkShader> noise;
++  if (name == "grain") {
++    noise = SkShaders::MakeFractalNoise(0.9f, 0.9f, 2, 7.f, &size);
++    texture.strength = 0.18f;
++  } else if (name == "sand") {
++    noise = SkShaders::MakeFractalNoise(0.08f, 0.08f, 3, 3.f, &size);
++    texture.strength = 0.14f;
++  } else if (name == "denim") {
++    noise = SkShaders::MakeFractalNoise(1.2f, 0.1f, 2, 5.f, &size);
++    texture.strength = 0.2f;
++  } else if (name == "tweed") {
++    noise = SkShaders::MakeFractalNoise(0.45f, 0.12f, 2, 11.f, &size);
++    texture.strength = 0.26f;
++  }
++  if (!noise) {
++    return texture;
++  }
++  SkBitmap bitmap;
++  bitmap.allocN32Pixels(kSide, kSide);
++  bitmap.eraseColor(SK_ColorGRAY);
++  constexpr float kGrey[20] = {0.33f, 0.33f, 0.33f, 0, 0,  //
++                               0.33f, 0.33f, 0.33f, 0, 0,  //
++                               0.33f, 0.33f, 0.33f, 0, 0,  //
++                               0,     0,     0,     0, 1};
++  SkPaint paint;
++  paint.setShader(std::move(noise));
++  paint.setColorFilter(SkColorFilters::Matrix(kGrey));
++  SkCanvas(bitmap).drawPaint(paint);
++  bitmap.setImmutable();
++  texture.tile = cc::PaintImage::CreateFromBitmap(std::move(bitmap));
++  return texture;
++}
++
+ }  // namespace
+ 
+ ThemedBackground::ThemedBackground(BrowserView* browser_view,
+@@ -108,12 +177,83 @@
+                        SkTileMode::kRepeat, SkTileMode::kMirror);
+ }
+ 
++// static
++bool ThemedBackground::PaintWrenGradient(gfx::Canvas* canvas,
++                                         const views::View* view,
++                                         const BrowserView* browser_view) {
++  const views::Widget* const widget = browser_view->GetWidget();
++  if (!widget || !view->GetWidget() || !view->GetColorProvider()) {
++    return false;
++  }
++  const Profile* const profile = browser_view->browser()->GetProfile();
++  const PrefService& prefs = *profile->GetPrefs();
++  const std::vector<SkColor> stops = wren_theme::GradientStops(
++      prefs, profile->IsOffTheRecord(),
++      view->GetColorProvider()->GetColor(ui::kColorFrameActive));
++  if (stops.empty()) {
++    return false;
++  }
++
++  // The window, in this view's coordinates.
++  gfx::Point origin;
++  views::View::ConvertPointToWidget(view, &origin);
++  const gfx::SizeF window(widget->GetRootView()->size());
++  const float left = -origin.x();
++  const float top = -origin.y();
++
++  // CSS angles: 0deg points up, 90deg points right. The line runs through the
++  // centre and is just long enough for the end colours to reach the corners.
++  const float radians =
++      prefs.GetInteger(wren_theme::kGradientAngle) * 3.14159265f / 180.f;
++  const float dx = std::sin(radians);
++  const float dy = -std::cos(radians);
++  const float half =
++      (std::abs(window.width() * dx) + std::abs(window.height() * dy)) / 2.f;
++  const SkPoint centre = {left + window.width() / 2.f,
++                          top + window.height() / 2.f};
++  const SkPoint points[2] = {{centre.x() - dx * half, centre.y() - dy * half},
++                             {centre.x() + dx * half, centre.y() + dy * half}};
++  std::vector<SkColor4f> colors;
++  for (SkColor stop : stops) {
++    colors.push_back(SkColor4f::FromColor(stop));
++  }
++  if (colors.size() == 1) {
++    colors.push_back(colors.front());
++  }
++
++  const gfx::Rect bounds = view->GetLocalBounds();
++  cc::PaintFlags gradient;
++  gradient.setDither(true);
++  gradient.setShader(cc::PaintShader::MakeLinearGradient(
++      points, colors.data(), nullptr, static_cast<int>(colors.size()),
++      SkTileMode::kClamp));
++  canvas->DrawRect(bounds, gradient);
++
++  const Texture& texture =
++      TextureFor(prefs.GetString(wren_theme::kTexture));
++  if (texture.tile) {
++    // One tile pixel to one screen pixel keeps the texture fine and crisp.
++    SkMatrix place = SkMatrix::Scale(1.f / canvas->image_scale(),
++                                     1.f / canvas->image_scale());
++    place.postTranslate(left, top);
++    cc::PaintFlags grain;
++    grain.setShader(cc::PaintShader::MakeImage(
++        texture.tile, SkTileMode::kRepeat, SkTileMode::kRepeat, &place));
++    grain.setBlendMode(SkBlendMode::kOverlay);
++    // It fades to a quarter in windows that aren't in front, as in Ardia.
++    grain.setAlphaf(texture.strength * (IsFrameActive(view) ? 1.f : 0.25f));
++    canvas->DrawRect(bounds, grain);
++  }
++  return true;
++}
++
+ void ThemedBackground::PaintBackground(gfx::Canvas* canvas,
+                                        const views::View* view,
+                                        const BrowserView* browser_view,
+                                        ThemeChoice theme_choice) {
+   bool painted =
+-      PaintThemeCustomImage(canvas, view, browser_view, theme_choice);
++      PaintThemeCustomImage(canvas, view, browser_view, theme_choice) ||
++      PaintWrenGradient(canvas, view, browser_view);
+   if (!painted) {
+     canvas->DrawColor(view->GetColorProvider()->GetColor(
+         GetThemeChoiceInfo(theme_choice, view).second));
+@@ -130,8 +270,13 @@
+     return std::nullopt;
+   }
+ 
++  const Profile* const profile = browser_view->browser()->GetProfile();
+   const bool will_be_painted =
+-      WillPaintCustomImage(view, theme_choice_info.first);
++      WillPaintCustomImage(view, theme_choice_info.first) ||
++      !wren_theme::GradientStops(
++           *profile->GetPrefs(), profile->IsOffTheRecord(),
++           view->GetColorProvider()->GetColor(ui::kColorFrameActive))
++           .empty();
+   if (!will_be_painted) {
+     return view->GetColorProvider()->GetColor(theme_choice_info.second);
+   }
+--- a/chrome/browser/ui/views/frame/themed_background.h
++++ b/chrome/browser/ui/views/frame/themed_background.h
+@@ -70,6 +70,13 @@
+   // Static version for painting this background, used by the SidePanel
+   // background to paint this background as a part of its background.
+   // TODO(pbos): Figure out if tab painting could reuse this logic.
++  // Wren: paints the theme's gradient and texture, when there is one, across
++  // `view`. It is laid out over the whole window, so every part of the window
++  // that calls this shows its own piece of the same picture.
++  static bool PaintWrenGradient(gfx::Canvas* canvas,
++                                const views::View* view,
++                                const BrowserView* browser_view);
++
+   static void PaintBackground(gfx::Canvas* canvas,
+                               const views::View* view,
+                               const BrowserView* browser_view,
+--- a/chrome/browser/ui/views/frame/wren_window_theme.cc
++++ b/chrome/browser/ui/views/frame/wren_window_theme.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/frame/wren_window_theme.h"
+ 
++#include "base/strings/string_number_conversions.h"
+ #include "base/functional/bind.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -94,9 +95,14 @@
+   }
+   std::optional<wren_theme::Spec> spec =
+       wren_theme::SpecFromPrefs(prefs, incognito, page_accent);
+-  if (spec == spec_) {
++  const std::string gradient =
++      prefs.GetString(wren_theme::kGradient) + "|" +
++      base::NumberToString(prefs.GetInteger(wren_theme::kGradientAngle)) +
++      "|" + prefs.GetString(wren_theme::kTexture);
++  if (spec == spec_ && gradient == applied_gradient_) {
+     return;
+   }
++  applied_gradient_ = gradient;
+   spec_ = spec;
+   supplier_ = spec ? wren_theme::SupplierFor(*spec) : nullptr;
+   is_dark_ = spec && color_utils::IsDark(spec->background);
+--- a/chrome/browser/ui/views/frame/wren_window_theme.h
++++ b/chrome/browser/ui/views/frame/wren_window_theme.h
+@@ -6,6 +6,7 @@
+ #define CHROME_BROWSER_UI_VIEWS_FRAME_WREN_WINDOW_THEME_H_
+ 
+ #include <optional>
++#include <string>
+ 
+ #include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+@@ -62,6 +63,8 @@
+   scoped_refptr<ui::ColorProviderKey::ThemeInitializerSupplier> supplier_;
+   bool is_dark_ = false;
+   int applied_corner_cap_ = -1;
++  // The gradient last painted: its stops, direction and texture.
++  std::string applied_gradient_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_WREN_WINDOW_THEME_H_
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -265,6 +265,7 @@
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/common/pref_names.h"
+ #include "chrome/common/url_constants.h"
++#include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "chrome/grit/theme_resources.h"
+@@ -2178,6 +2179,22 @@
+ 
+ void BrowserView::UpdateZenModeReveal(bool reveal_top, bool reveal_side) {
+   if (!zen_mode_enabled_ || zen_reveal_paused_) {
++    return;
++  }
++
++  // Wren: nothing slides in over setup. The address bar has the keyboard when
++  // a window opens, which would keep it showing, so the page takes it.
++  if (IsWrenSetupShowing()) {
++    if (toolbar_ && toolbar_->location_bar_view() &&
++        toolbar_->location_bar_view()->HasFocus()) {
++      browser_->GetTabStripModel()->GetActiveWebContents()->Focus();
++    }
++    zen_top_chrome_animation_.Reset(0);
++    zen_side_chrome_animation_.Reset(0);
++    if (auto* frame_view = GetFrameView()) {
++      frame_view->SetCaptionButtonsOpacity(1.0f);
++    }
++    InvalidateLayout();
+     return;
+   }
+ 
+@@ -2268,11 +2285,24 @@
+ #if BUILDFLAG(IS_MAC)
+   allow_fullscreen = !fullscreen_utils::IsInContentFullscreen(browser());
+ #endif
+-  return controller && controller->IsZenModeEnabled() && GetIsNormalType() &&
++  return controller &&
++         (controller->IsZenModeEnabled() || IsWrenSetupShowing()) &&
++         GetIsNormalType() &&
+          GetSupportsTabStrip() && GetWidget() &&
+          (!IsFullscreen() || allow_fullscreen);
+ }
+ 
++bool BrowserView::IsWrenSetupShowing() const {
++  content::WebContents* const contents =
++      browser_->GetTabStripModel()->GetActiveWebContents();
++  if (!contents) {
++    return false;
++  }
++  const GURL& url = contents->GetVisibleURL();
++  return url.SchemeIs(content::kChromeUIScheme) &&
++         url.host() == chrome::kHeliumSetupHost;
++}
++
+ void BrowserView::UpdateZenCollapseButtonVisibility() {
+   if (toolbar_) {
+     toolbar_->UpdateVerticalTabsCollapseButton();
+@@ -2851,6 +2881,12 @@
+   // expected position.
+   UpdateUIForContents(new_contents, !tab_change_in_split_view);
+ 
++  // Wren: setup hides the sidebar and address bar.
++  if (IsZenModeEnabled() != zen_mode_enabled_) {
++    UpdateZenModeState();
++    InvalidateLayout();
++  }
++
+   if (!IsFullscreen() || !tab_change_in_split_view) {
+     RevealTopContainerIfNeeded();
+   }
+@@ -3838,6 +3874,13 @@
+     SetWindowManagementPermissionSubscriptionForUnframedMode(
+         navigation_handle->GetWebContents());
+   }
++
++  // Wren: setup hides the sidebar and address bar, and ends by opening the
++  // New Tab page in its own tab.
++  if (IsZenModeEnabled() != zen_mode_enabled_) {
++    UpdateZenModeState();
++    InvalidateLayout();
++  }
+ }
+ 
+ void BrowserView::TouchModeChanged() {
+@@ -6145,7 +6188,13 @@
+ 
+   gfx::ScopedCanvas scoped_canvas(canvas);
+   canvas->ClipRect(edge_bounds);
+-  ThemedBackground::PaintBackground(canvas, this, this);
++  // Wren: with the toolbar in the sidebar, the strip above the page belongs to
++  // the window, not to a toolbar.
++  ThemedBackground::PaintBackground(
++      canvas, this, this,
++      toolbar_ && toolbar_->IsWrenPerformanceLayout()
++          ? ThemedBackground::ThemeChoice::kFrameTheme
++          : ThemedBackground::ThemeChoice::kToolbarTheme);
+ }
+ 
+ void BrowserView::PaintChildren(const views::PaintInfo& paint_info) {
+@@ -6178,7 +6227,9 @@
+   // Reapply zen mode state so buttons stay hidden during zen mode.
+   if (zen_mode_enabled_) {
+     if (auto* frame_view = GetFrameView()) {
+-      frame_view->SetCaptionButtonsOpacity(GetTopChromeRevealRatio());
++      // Wren: setup keeps the window buttons, with the rest hidden.
++      frame_view->SetCaptionButtonsOpacity(
++          IsWrenSetupShowing() ? 1.0f : GetTopChromeRevealRatio());
+     }
+   }
+ }
+@@ -7110,7 +7161,9 @@
+         // Fade caption buttons with the toolbar.  The toolbar still reserves
+         // their space via exclusion areas since the buttons remain visible to
+         // the layout system (only their rendering opacity is changed).
+-        frame_view->SetCaptionButtonsOpacity(GetTopChromeRevealRatio());
++        // Wren: setup keeps the window buttons, with the rest hidden.
++      frame_view->SetCaptionButtonsOpacity(
++          IsWrenSetupShowing() ? 1.0f : GetTopChromeRevealRatio());
+       }
+     }
+   }
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -976,6 +976,10 @@
+   void UpdateZenModeReveal(bool reveal_top, bool reveal_side);
+   void RevealZenModeTopChromeImmediately();
+   bool IsZenModeEnabled() const;
++  // Wren: the setup tab is showing. Its launch and questions fill the window,
++  // so the sidebar and address bar step aside as in Frameless mode, and come
++  // back when setup ends or another tab is opened.
++  bool IsWrenSetupShowing() const;
+   bool IsPointInZenTopTrigger(const gfx::Point& point) const;
+   bool IsPointInZenSideTrigger(const gfx::Point& point) const;
+   bool IsPointInZenTopChromeBounds(const gfx::Point& point) const;
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -86,6 +86,7 @@
+ #include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/custom_corners_background.h"
++#include "chrome/browser/ui/views/frame/main_background_region_view.h"
+ #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/frame/top_container_view.h"
+ #include "chrome/browser/ui/views/glic/glic_button_interface.h"
+@@ -1837,8 +1838,41 @@
+       wren_leading_inset_ == leading_inset) {
+     return;
+   }
++  const bool was_in_sidebar = IsWrenPerformanceLayout();
+   wren_first_row_height_ = first_row_height;
+   wren_leading_inset_ = leading_inset;
++  if (was_in_sidebar != IsWrenPerformanceLayout()) {
++    // Part of the sidebar, so it takes the sidebar's colour, and its icons
++    // are made for that (see ToolbarButton::GetForegroundColor).
++    // The strip around the page is no longer under a toolbar either.
++    std::vector<views::View*> painted = {this};
++    for (views::View* child : browser_view_->children()) {
++      if (views::IsViewClass<MainBackgroundRegionView>(child)) {
++        painted.push_back(child);
++      }
++    }
++    for (views::View* view : painted) {
++      auto* const corners =
++          view->background()
++              ? view->background()->AsA<CustomCornersBackground>()
++              : nullptr;
++      if (!corners) {
++        continue;
++      }
++      if (IsWrenPerformanceLayout()) {
++        corners->SetPrimaryColor(CustomCornersBackground::FrameTheme());
++      } else {
++        corners->SetPrimaryColor(CustomCornersBackground::ToolbarTheme());
++      }
++    }
++    if (GetColorProvider()) {
++      for (views::View* child : children()) {
++        if (auto* const button = views::AsViewClass<ToolbarButton>(child)) {
++          button->UpdateIcon();
++        }
++      }
++    }
++  }
+   PreferredSizeChanged();
+   InvalidateLayout();
+ }
+--- a/chrome/browser/ui/views/toolbar/toolbar_button.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_button.cc
+@@ -26,6 +26,7 @@
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+ #include "chrome/browser/ui/views/chrome_typography.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_ink_drop_util.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+ #include "components/user_education/common/user_education_class_properties.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkRRect.h"
+@@ -58,6 +59,7 @@
+ #include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/widget/widget.h"
++#include "ui/views/view_utils.h"
+ 
+ namespace {
+ 
+@@ -247,6 +249,25 @@
+   if (has_in_product_help_promo_) {
+     return color_provider->GetColor(kColorToolbarFeaturePromoHighlight);
+   }
++  // Wren: in the sidebar the toolbar is the sidebar's colour. Icons made for
++  // the toolbar's own colour may not show on it, so they use the tabs' then.
++  for (const views::View* view = parent(); view; view = view->parent()) {
++    const auto* const toolbar = views::AsViewClass<ToolbarView>(view);
++    if (!toolbar) {
++      continue;
++    }
++    const SkColor sidebar = color_provider->GetColor(ui::kColorFrameActive);
++    if (toolbar->IsWrenPerformanceLayout() &&
++        sidebar != color_provider->GetColor(kColorToolbar) &&
++        color_utils::GetContrastRatio(
++            color_provider->GetColor(kColorToolbarButtonIcon), sidebar) < 4.5f) {
++      const SkColor icon = color_utils::GetColorWithMaxContrast(sidebar);
++      return state == ButtonState::STATE_DISABLED
++                 ? color_utils::AlphaBlend(icon, sidebar, 0.4f)
++                 : color_utils::AlphaBlend(icon, sidebar, 0.85f);
++    }
++    break;
++  }
+   switch (state) {
+     case ButtonState::STATE_HOVERED:
+       return color_provider->GetColor(kColorToolbarButtonIconHovered);
+--- a/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
++++ b/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
+@@ -198,6 +198,11 @@
+     return;
+   }
+   const SkColor color = GetColorProvider()->GetColor(GetBackgroundColor());
++  // Wren: nothing to fill when it matches the window, which may have a
++  // gradient that should show through.
++  if (color == GetColorProvider()->GetColor(ui::kColorFrameActive)) {
++    return;
++  }
+ 
+   cc::PaintFlags flags;
+   flags.setAntiAlias(true);
+--- a/chrome/browser/ui/views/tabs/tab_strip_control_button.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip_control_button.cc
+@@ -382,8 +382,12 @@
+   const bool paint_transparent_for_glass =
+       paint_transparent_for_glass_ && glass_frame_service &&
+       glass_frame_service->IsBrowserWindowEligible(browser_window_interface_);
++  // Wren: likewise when it matches the window, which may have a gradient.
++  const bool matches_window =
++      color_provider->GetColor(GetBackgroundColor()) ==
++      color_provider->GetColor(ui::kColorFrameActive);
+   if ((bg_id.has_value() && paint_transparent_for_custom_image_theme_) ||
+-      paint_transparent_for_glass) {
++      paint_transparent_for_glass || matches_window) {
+     SetBackground(views::CreateSolidBackground(SK_ColorTRANSPARENT));
+   } else {
+     const float right_corner_radius =
+--- a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/views/tabs/common/vertical_tab_style_views.h"
+ 
+ #include <optional>
+@@ -19,6 +20,7 @@
+ #include "chrome/grit/theme_resources.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkRRect.h"
++#include "ui/color/color_provider.h"
+ #include "ui/base/theme_provider.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/color_utils.h"
+@@ -214,8 +216,16 @@
+ 
+ SkColor VerticalTabStyleViews::GetCurrentTabBackgroundColor(
+     TabStyle::TabSelectionState selection_state) const {
+-  if (helium::ShouldUseNativeFrameMaterials(
+-          delegate_->GetBrowserWindowInterface()) &&
++  // Wren: tabs the colour of the window draw only their hover tint, too, so a
++  // theme's gradient shows through them.
++  const ui::ColorProvider* const wren_colors =
++      delegate_->GetView()->GetColorProvider();
++  const bool matches_window =
++      wren_colors &&
++      wren_colors->GetColor(kColorTabBackgroundInactiveFrameActive) ==
++          wren_colors->GetColor(ui::kColorFrameActive);
++  if ((matches_window || helium::ShouldUseNativeFrameMaterials(
++                             delegate_->GetBrowserWindowInterface())) &&
+       selection_state == TabStyle::TabSelectionState::kInactive) {
+     const bool active = delegate_->GetView()->GetWidget()
+                             ? delegate_->GetView()->GetWidget()->ShouldPaintAsActive()
+--- a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+@@ -20,6 +20,7 @@
+ #include "chrome/browser/ui/tabs/features.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ #include "chrome/browser/ui/views/helium/native_frame_materials.h"
++#include "ui/color/color_provider.h"
+ #include "ui/gfx/color_utils.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view.h"
+@@ -713,8 +714,16 @@
+       delegate_->GetView()->GetWidget()
+           ? delegate_->GetView()->GetWidget()->ShouldPaintAsActive()
+           : true;
+-  if (helium::ShouldUseNativeFrameMaterials(
+-          delegate_->GetBrowserWindowInterface()) &&
++  // Wren: tabs the colour of the window draw only their hover tint, too, so a
++  // theme's gradient shows through them.
++  const ui::ColorProvider* const wren_colors =
++      delegate_->GetView()->GetColorProvider();
++  const bool matches_window =
++      wren_colors &&
++      wren_colors->GetColor(kColorTabBackgroundInactiveFrameActive) ==
++          wren_colors->GetColor(ui::kColorFrameActive);
++  if ((matches_window || helium::ShouldUseNativeFrameMaterials(
++                             delegate_->GetBrowserWindowInterface())) &&
+       selection_state == TabStyle::TabSelectionState::kInactive) {
+     const bool active = delegate_->GetView()->GetWidget()
+                             ? delegate_->GetView()->GetWidget()->ShouldPaintAsActive()
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_new_tab_button.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_new_tab_button.cc
+@@ -24,7 +24,8 @@
+           GetLayoutConstant(LayoutConstant::kVerticalTabStripNewTabButtonSize),
+           kIconSize) {
+   SetCornerRadius(GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius));
+-  SetForegroundColorId(kColorToolbarButtonIconDisabled);
++  // Wren: made for the sidebar's colour, not the toolbar's.
++  SetForegroundColorId(kColorNewTabButtonCRForegroundFrameActive);
+   SetHorizontalAlignment(gfx::HorizontalAlignment::ALIGN_LEFT);
+   // Align the icon with the tab favicons.
+   const int horizontal_padding =

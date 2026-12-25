@@ -1,0 +1,83 @@
+name: Wren for Windows
+on:
+  workflow_dispatch:
+    inputs:
+      try_minutes:
+        description: "Practice run: compile for this many minutes, then stop (0 = build it all)"
+        type: number
+        default: 0
+permissions:
+  contents: read
+concurrency:
+  group: windows
+jobs:
+  turn-1:
+    uses: ./.github/workflows/windows-turn.yml
+    with:
+      resume: false
+      try_minutes: ${{ inputs.try_minutes }}
+  turn-2:
+    needs: turn-1
+    if: needs.turn-1.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-3:
+    needs: turn-2
+    if: needs.turn-2.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-4:
+    needs: turn-3
+    if: needs.turn-3.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-5:
+    needs: turn-4
+    if: needs.turn-4.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-6:
+    needs: turn-5
+    if: needs.turn-5.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-7:
+    needs: turn-6
+    if: needs.turn-6.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-8:
+    needs: turn-7
+    if: needs.turn-7.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-9:
+    needs: turn-8
+    if: needs.turn-8.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-10:
+    needs: turn-9
+    if: needs.turn-9.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-11:
+    needs: turn-10
+    if: needs.turn-10.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-12:
+    needs: turn-11
+    if: needs.turn-11.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-13:
+    needs: turn-12
+    if: needs.turn-12.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }
+  turn-14:
+    needs: turn-13
+    if: needs.turn-13.outputs.status == 'running'
+    uses: ./.github/workflows/windows-turn.yml
+    with: { resume: true }

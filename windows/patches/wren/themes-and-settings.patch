@@ -1,0 +1,1411 @@
+--- /dev/null
++++ b/chrome/browser/ui/color/wren_theme.h
+@@ -0,0 +1,84 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_COLOR_WREN_THEME_H_
++#define CHROME_BROWSER_UI_COLOR_WREN_THEME_H_
++
++#include <optional>
++
++#include "base/memory/scoped_refptr.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/color/color_provider_key.h"
++
++class PrefService;
++
++namespace user_prefs {
++class PrefRegistrySyncable;
++}
++
++// Wren themes, in the style of Vivaldi's theme editor: a background,
++// foreground, highlight and accent colour, where the accent goes (tab bar,
++// address bar or both), and optionally an accent taken from the current page.
++// Incognito windows can have their own colours.
++namespace wren_theme {
++
++// Profile prefs. Colours are "#rrggbb" strings.
++inline constexpr char kEnabled[] = "wren.theme.enabled";
++inline constexpr char kBackground[] = "wren.theme.background";
++inline constexpr char kForeground[] = "wren.theme.foreground";
++inline constexpr char kHighlight[] = "wren.theme.highlight";
++inline constexpr char kAccent[] = "wren.theme.accent";
++// 0 none, 1 accent on the tab bar, 2 on the address bar, 3 unified (both).
++inline constexpr char kColoringMode[] = "wren.theme.coloring_mode";
++inline constexpr char kAccentFromPage[] = "wren.theme.accent_from_page";
++// 0-100: the most saturated an accent may be.
++inline constexpr char kAccentSaturationLimit[] =
++    "wren.theme.accent_saturation_limit";
++// 0-10: how far apart the window's shades are.
++inline constexpr char kContrast[] = "wren.theme.contrast";
++inline constexpr char kIncognitoEnabled[] = "wren.theme.incognito.enabled";
++inline constexpr char kIncognitoBackground[] =
++    "wren.theme.incognito.background";
++inline constexpr char kIncognitoForeground[] =
++    "wren.theme.incognito.foreground";
++inline constexpr char kIncognitoAccent[] = "wren.theme.incognito.accent";
++
++inline constexpr const char* kAllPrefs[] = {
++    kEnabled,          kBackground,          kForeground,
++    kHighlight,        kAccent,              kColoringMode,
++    kAccentFromPage,   kAccentSaturationLimit, kContrast,
++    kIncognitoEnabled, kIncognitoBackground, kIncognitoForeground,
++    kIncognitoAccent,
++};
++
++void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
++
++struct Spec {
++  SkColor background;
++  SkColor foreground;
++  SkColor highlight;
++  SkColor accent;
++  int coloring_mode;
++  int contrast;
++  bool operator==(const Spec&) const = default;
++};
++
++// The theme for a window, or nullopt to use the normal look. `page_accent` is
++// the current page's colour, used when the theme takes its accent from the
++// page.
++std::optional<Spec> SpecFromPrefs(const PrefService& prefs,
++                                  bool incognito,
++                                  std::optional<SkColor> page_accent);
++
++// Whether the theme for this window wants the page's colour.
++bool WantsPageAccent(const PrefService& prefs, bool incognito);
++
++// The colour supplier for `spec`. Identical specs share one supplier, so
++// windows with the same colours share their colour provider.
++scoped_refptr<ui::ColorProviderKey::ThemeInitializerSupplier> SupplierFor(
++    const Spec& spec);
++
++}  // namespace wren_theme
++
++#endif  // CHROME_BROWSER_UI_COLOR_WREN_THEME_H_
+--- /dev/null
++++ b/chrome/browser/ui/color/wren_theme.cc
+@@ -0,0 +1,255 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/color/wren_theme.h"
++
++#include <algorithm>
++#include <map>
++#include <string>
++#include <tuple>
++
++#include "base/no_destructor.h"
++#include "base/strings/string_number_conversions.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "components/pref_registry/pref_registry_syncable.h"
++#include "components/prefs/pref_service.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_mixer.h"
++#include "ui/color/color_provider.h"
++#include "ui/color/color_recipe.h"
++#include "ui/gfx/color_utils.h"
++
++namespace wren_theme {
++
++namespace {
++
++SkColor ParseColor(const std::string& text, SkColor fallback) {
++  std::string hex = text;
++  if (!hex.empty() && hex[0] == '#') {
++    hex = hex.substr(1);
++  }
++  uint32_t value = 0;
++  if (hex.size() != 6 || !base::HexStringToUInt(hex, &value)) {
++    return fallback;
++  }
++  return SkColorSetRGB((value >> 16) & 0xFF, (value >> 8) & 0xFF,
++                       value & 0xFF);
++}
++
++SkColor LimitSaturation(SkColor color, int limit_percent) {
++  color_utils::HSL hsl;
++  color_utils::SkColorToHSL(color, &hsl);
++  hsl.s = std::min(hsl.s, std::clamp(limit_percent, 0, 100) / 100.0);
++  return color_utils::HSLToSkColor(hsl, SK_AlphaOPAQUE);
++}
++
++// A step darker than `color`.
++SkColor Shade(SkColor color, float amount) {
++  return color_utils::AlphaBlend(SK_ColorBLACK, color, amount);
++}
++
++// A step away from `color`'s lightness: lighter on dark, darker on light.
++
++SkColor Raise(SkColor color, float amount) {
++  const SkColor target =
++      color_utils::IsDark(color) ? SK_ColorWHITE : SK_ColorBLACK;
++  return color_utils::AlphaBlend(target, color, amount);
++}
++
++SkColor ReadableOn(SkColor background, SkColor preferred) {
++  return color_utils::GetContrastRatio(preferred, background) >= 4.5f
++             ? preferred
++             : color_utils::GetColorWithMaxContrast(background);
++}
++
++class WrenThemeSupplier : public ui::ColorProviderKey::ThemeInitializerSupplier {
++ public:
++  explicit WrenThemeSupplier(const Spec& spec)
++      : ThemeInitializerSupplier(ThemeType::kAutogenerated), spec_(spec) {}
++
++  bool GetColor(int id, SkColor* color) const override { return false; }
++  bool GetTint(int id, color_utils::HSL* hsl) const override { return false; }
++  bool GetDisplayProperty(int id, int* result) const override { return false; }
++  bool HasCustomImage(int id) const override { return false; }
++
++  void AddColorMixers(ui::ColorProvider* provider,
++                      const ui::ColorProviderKey& key) const override {
++    const float k = std::clamp(spec_.contrast, 0, 10) / 10.0f;
++    const SkColor bg = spec_.background;
++    const SkColor accent = spec_.accent;
++    const bool accent_on_tabs =
++        spec_.coloring_mode == 1 || spec_.coloring_mode == 3;
++    const bool accent_on_toolbar =
++        spec_.coloring_mode == 2 || spec_.coloring_mode == 3;
++
++    // Where the accent goes, as in Vivaldi:
++    //   1 tab bar:     the tab bar is the accent; the active tab joins the
++    //                  toolbar.
++    //   2 address bar: only the toolbar row is the accent; tabs stay neutral.
++    //   3 unified:     both, with the active tab a step lighter.
++    // The window behind the tabs is otherwise a step darker than the panels,
++    // like Vivaldi's window background.
++    const SkColor window = Shade(bg, 0.12f + 0.25f * k);
++    const SkColor frame = accent_on_tabs ? accent : window;
++    const SkColor toolbar = accent_on_toolbar ? accent : bg;
++    SkColor active_tab = bg;
++    if (spec_.coloring_mode == 2) {
++      active_tab = Raise(frame, 0.10f + 0.08f * k);
++    } else if (spec_.coloring_mode == 3) {
++      active_tab = Raise(accent, 0.12f);
++    } else if (spec_.coloring_mode == 1) {
++      active_tab = toolbar;
++    }
++    const SkColor field = Raise(toolbar, 0.06f + 0.10f * k);
++    const SkColor on_frame = ReadableOn(frame, spec_.foreground);
++    const SkColor on_toolbar = ReadableOn(toolbar, spec_.foreground);
++    const SkColor on_active_tab = ReadableOn(active_tab, spec_.foreground);
++    const SkColor on_field = ReadableOn(field, spec_.foreground);
++    const SkColor on_bg = ReadableOn(bg, spec_.foreground);
++
++    ui::ColorMixer& mixer = provider->AddMixer();
++    mixer[ui::kColorFrameActive] = {frame};
++    mixer[ui::kColorFrameInactive] = {frame};
++    mixer[kColorToolbar] = {toolbar};
++    mixer[kColorToolbarText] = {on_toolbar};
++    mixer[kColorToolbarButtonIcon] = {on_toolbar};
++    mixer[kColorToolbarButtonIconHovered] = {on_toolbar};
++
++    mixer[kColorTabBackgroundActiveFrameActive] = {active_tab};
++    mixer[kColorTabBackgroundActiveFrameInactive] = {active_tab};
++    mixer[kColorTabBackgroundInactiveFrameActive] = {frame};
++    mixer[kColorTabBackgroundInactiveFrameInactive] = {frame};
++    mixer[kColorTabForegroundActiveFrameActive] = {on_active_tab};
++    mixer[kColorTabForegroundActiveFrameInactive] = {on_active_tab};
++    mixer[kColorTabForegroundInactiveFrameActive] = {
++        color_utils::AlphaBlend(on_frame, frame, 0.75f)};
++    mixer[kColorTabForegroundInactiveFrameInactive] = {
++        color_utils::AlphaBlend(on_frame, frame, 0.6f)};
++
++    // Dividers and separators stay neutral, never the accent.
++    mixer[kColorTabDividerFrameActive] = {
++        color_utils::AlphaBlend(on_frame, frame, 0.22f)};
++    mixer[kColorTabDividerFrameInactive] = {
++        color_utils::AlphaBlend(on_frame, frame, 0.16f)};
++    mixer[kColorToolbarSeparator] = {
++        color_utils::AlphaBlend(on_toolbar, toolbar, 0.22f)};
++    mixer[kColorToolbarSeparatorDefault] = {
++        color_utils::AlphaBlend(on_toolbar, toolbar, 0.22f)};
++    mixer[kColorToolbarContentAreaSeparator] = {
++        color_utils::AlphaBlend(spec_.foreground, window, 0.10f)};
++
++    mixer[kColorLocationBarBackground] = {field};
++    mixer[kColorLocationBarBackgroundHovered] = {Raise(field, 0.05f)};
++    mixer[kColorOmniboxText] = {on_field};
++    mixer[kColorOmniboxTextDimmed] = {
++        color_utils::AlphaBlend(on_field, field, 0.6f)};
++
++    // Surfaces that normally borrow the toolbar colour use the theme's
++    // background, so the accent stays on the bars it was chosen for.
++    mixer[kColorNewTabPageBackground] = {bg};
++    mixer[kColorNewTabPageText] = {on_bg};
++    mixer[kColorNewTabPageTextLight] = {
++        color_utils::AlphaBlend(on_bg, bg, 0.65f)};
++    mixer[kColorNewTabPageHeader] = {color_utils::AlphaBlend(on_bg, bg, 0.6f)};
++    mixer[kColorNewTabPageLogo] = {on_bg};
++    mixer[kColorNewTabPageMostVisitedTileBackground] = {Raise(bg, 0.08f)};
++    mixer[kColorNewTabPageMostVisitedTileBackgroundUnthemed] = {
++        Raise(bg, 0.08f)};
++    mixer[kColorNewTabPageSearchBoxBackground] = {Raise(bg, 0.08f)};
++    mixer[kColorNewTabPageSearchBoxBackgroundHovered] = {Raise(bg, 0.12f)};
++    mixer[kColorInfoBarBackground] = {bg};
++    mixer[kColorSidePanelBackground] = {bg};
++    mixer[kColorFindBarBackground] = {field};
++
++    // Highlight: focus rings, selection and primary buttons.
++    mixer[ui::kColorSysPrimary] = {spec_.highlight};
++    mixer[ui::kColorFocusableBorderFocused] = {spec_.highlight};
++    mixer[ui::kColorTextSelectionBackground] = {
++        color_utils::AlphaBlend(spec_.highlight, field, 0.45f)};
++  }
++
++ private:
++  ~WrenThemeSupplier() override = default;
++  const Spec spec_;
++};
++
++}  // namespace
++
++void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
++  // Defaults are the Dark-Side theme; the theme itself is off until chosen.
++  registry->RegisterBooleanPref(kEnabled, false);
++  registry->RegisterStringPref(kBackground, "#242424");
++  registry->RegisterStringPref(kForeground, "#ffffff");
++  registry->RegisterStringPref(kHighlight, "#006ed7");
++  registry->RegisterStringPref(kAccent, "#c91616");
++  registry->RegisterIntegerPref(kColoringMode, 2);
++  registry->RegisterBooleanPref(kAccentFromPage, true);
++  registry->RegisterIntegerPref(kAccentSaturationLimit, 100);
++  registry->RegisterIntegerPref(kContrast, 5);
++  registry->RegisterBooleanPref(kIncognitoEnabled, false);
++  registry->RegisterStringPref(kIncognitoBackground, "#1d1a2b");
++  registry->RegisterStringPref(kIncognitoForeground, "#ffffff");
++  registry->RegisterStringPref(kIncognitoAccent, "#6f4ad8");
++}
++
++bool WantsPageAccent(const PrefService& prefs, bool incognito) {
++  // Incognito keeps its own colours and never borrows from pages.
++  return !incognito && prefs.GetBoolean(kEnabled) &&
++         prefs.GetBoolean(kAccentFromPage) &&
++         prefs.GetInteger(kColoringMode) != 0;
++}
++
++std::optional<Spec> SpecFromPrefs(const PrefService& prefs,
++                                  bool incognito,
++                                  std::optional<SkColor> page_accent) {
++  Spec spec;
++  spec.contrast = prefs.GetInteger(kContrast);
++  spec.highlight = ParseColor(prefs.GetString(kHighlight), 0xFF006ED7);
++  if (incognito) {
++    if (!prefs.GetBoolean(kIncognitoEnabled)) {
++      return std::nullopt;
++    }
++    spec.background =
++        ParseColor(prefs.GetString(kIncognitoBackground), 0xFF1D1A2B);
++    spec.foreground =
++        ParseColor(prefs.GetString(kIncognitoForeground), SK_ColorWHITE);
++    spec.accent = ParseColor(prefs.GetString(kIncognitoAccent), 0xFF6F4AD8);
++    spec.coloring_mode = 1;
++    return spec;
++  }
++  if (!prefs.GetBoolean(kEnabled)) {
++    return std::nullopt;
++  }
++  spec.background = ParseColor(prefs.GetString(kBackground), 0xFF242424);
++  spec.foreground = ParseColor(prefs.GetString(kForeground), SK_ColorWHITE);
++  spec.accent = ParseColor(prefs.GetString(kAccent), 0xFFC91616);
++  spec.coloring_mode = std::clamp(prefs.GetInteger(kColoringMode), 0, 3);
++  if (page_accent && WantsPageAccent(prefs, incognito)) {
++    spec.accent = *page_accent;
++  }
++  spec.accent =
++      LimitSaturation(spec.accent, prefs.GetInteger(kAccentSaturationLimit));
++  return spec;
++}
++
++scoped_refptr<ui::ColorProviderKey::ThemeInitializerSupplier> SupplierFor(
++    const Spec& spec) {
++  using Key = std::tuple<SkColor, SkColor, SkColor, SkColor, int, int>;
++  static base::NoDestructor<
++      std::map<Key, scoped_refptr<ui::ColorProviderKey::ThemeInitializerSupplier>>>
++      cache;
++  // Page accents vary, so keep the cache small.
++  if (cache->size() > 64) {
++    cache->clear();
++  }
++  const Key key{spec.background, spec.foreground, spec.highlight,
++                spec.accent,     spec.coloring_mode, spec.contrast};
++  auto& supplier = (*cache)[key];
++  if (!supplier) {
++    supplier = base::MakeRefCounted<WrenThemeSupplier>(spec);
++  }
++  return supplier;
++}
++
++}  // namespace wren_theme
+--- a/chrome/browser/ui/color/BUILD.gn
++++ b/chrome/browser/ui/color/BUILD.gn
+@@ -25,6 +25,8 @@
+     "chrome_color_provider_utils.cc",
+     "chrome_color_provider_utils.h",
+     "material_chrome_color_mixer.cc",
++    "wren_theme.cc",
++    "wren_theme.h",
+     "material_chrome_color_mixer.h",
+     "material_new_tab_page_color_mixer.cc",
+     "material_new_tab_page_color_mixer.h",
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/wren_window_theme.h
+@@ -0,0 +1,66 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_FRAME_WREN_WINDOW_THEME_H_
++#define CHROME_BROWSER_UI_VIEWS_FRAME_WREN_WINDOW_THEME_H_
++
++#include <optional>
++
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/scoped_refptr.h"
++#include "chrome/browser/ui/color/wren_theme.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "ui/color/color_provider_key.h"
++
++class BrowserWindowInterface;
++
++// Works out the Wren theme for one browser window (see wren_theme.h) and
++// tells the window to recolour when it changes: when theme settings change,
++// and, if the accent comes from the page, when the active tab or its colour
++// changes. The page colour is the page's theme-color, or else the main colour
++// of its favicon.
++class WrenWindowTheme : public TabStripModelObserver,
++                        public content::WebContentsObserver {
++ public:
++  WrenWindowTheme(BrowserWindowInterface* browser,
++                  base::RepeatingClosure on_changed);
++  WrenWindowTheme(const WrenWindowTheme&) = delete;
++  WrenWindowTheme& operator=(const WrenWindowTheme&) = delete;
++  ~WrenWindowTheme() override;
++
++  // The supplier to use for this window's colours, or null for the normal
++  // look.
++  scoped_refptr<ui::ColorProviderKey::ThemeInitializerSupplier> supplier()
++      const {
++    return supplier_;
++  }
++  bool is_dark() const { return is_dark_; }
++
++ private:
++  void Update();
++  std::optional<SkColor> PageAccent();
++
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++  void OnTabChangedAt(tabs::TabInterface* tab,
++                      TabChangeType change_type) override;
++
++  // content::WebContentsObserver:
++  void DidChangeThemeColor() override;
++
++  raw_ptr<BrowserWindowInterface> browser_;
++  base::RepeatingClosure on_changed_;
++  PrefChangeRegistrar pref_change_registrar_;
++  std::optional<wren_theme::Spec> spec_;
++  scoped_refptr<ui::ColorProviderKey::ThemeInitializerSupplier> supplier_;
++  bool is_dark_ = false;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_FRAME_WREN_WINDOW_THEME_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/wren_window_theme.cc
+@@ -0,0 +1,112 @@
++// Copyright 2026 The Wren Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/frame/wren_window_theme.h"
++
++#include "base/functional/bind.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
++#include "chrome/browser/ui/tabs/tab_change_type.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/prefs/pref_service.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "ui/base/models/image_model.h"
++#include "ui/gfx/color_analysis.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/image/image.h"
++
++WrenWindowTheme::WrenWindowTheme(BrowserWindowInterface* browser,
++                                 base::RepeatingClosure on_changed)
++    : browser_(browser), on_changed_(std::move(on_changed)) {
++  if (browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++    return;  // Apps and popups keep their own colours.
++  }
++  pref_change_registrar_.Init(browser_->GetProfile()->GetPrefs());
++  for (const char* pref : wren_theme::kAllPrefs) {
++    pref_change_registrar_.Add(
++        pref, base::BindRepeating(&WrenWindowTheme::Update,
++                                  base::Unretained(this)));
++  }
++  browser_->GetTabStripModel()->AddObserver(this);
++  if (tabs::TabInterface* tab = browser_->GetTabStripModel()->GetActiveTab()) {
++    Observe(tab->GetContents());
++  }
++  Update();
++}
++
++WrenWindowTheme::~WrenWindowTheme() = default;
++
++std::optional<SkColor> WrenWindowTheme::PageAccent() {
++  content::WebContents* contents = web_contents();
++  if (!contents) {
++    return std::nullopt;
++  }
++  if (std::optional<SkColor> color = contents->GetThemeColor()) {
++    return SkColorSetA(*color, SK_AlphaOPAQUE);
++  }
++  tabs::TabInterface* tab = browser_->GetTabStripModel()->GetActiveTab();
++  TabUIHelper* helper = tab ? TabUIHelper::From(tab) : nullptr;
++  if (!helper) {
++    return std::nullopt;
++  }
++  const ui::ImageModel favicon = helper->GetFavicon();
++  if (!favicon.IsImage()) {
++    return std::nullopt;  // The default globe: no colour of its own.
++  }
++  const SkBitmap* bitmap = favicon.GetImage().ToSkBitmap();
++  if (!bitmap || bitmap->empty()) {
++    return std::nullopt;
++  }
++  const SkColor color = color_utils::CalculateKMeanColorOfBitmap(*bitmap);
++  // Near-greys make a poor accent; keep the chosen one instead.
++  color_utils::HSL hsl;
++  color_utils::SkColorToHSL(color, &hsl);
++  if (hsl.s < 0.15) {
++    return std::nullopt;
++  }
++  return color;
++}
++
++void WrenWindowTheme::Update() {
++  const PrefService& prefs = *browser_->GetProfile()->GetPrefs();
++  const bool incognito = browser_->GetProfile()->IsIncognitoProfile();
++  std::optional<SkColor> page_accent;
++  if (wren_theme::WantsPageAccent(prefs, incognito)) {
++    page_accent = PageAccent();
++  }
++  std::optional<wren_theme::Spec> spec =
++      wren_theme::SpecFromPrefs(prefs, incognito, page_accent);
++  if (spec == spec_) {
++    return;
++  }
++  spec_ = spec;
++  supplier_ = spec ? wren_theme::SupplierFor(*spec) : nullptr;
++  is_dark_ = spec && color_utils::IsDark(spec->background);
++  on_changed_.Run();
++}
++
++void WrenWindowTheme::OnTabStripModelChanged(
++    TabStripModel* tab_strip_model,
++    const TabStripModelChange& change,
++    const TabStripSelectionChange& selection) {
++  if (selection.active_tab_changed()) {
++    Observe(selection.new_contents);
++    Update();
++  }
++}
++
++void WrenWindowTheme::OnTabChangedAt(tabs::TabInterface* tab,
++                                     TabChangeType change_type) {
++  // The favicon may have arrived.
++  if (tab == browser_->GetTabStripModel()->GetActiveTab()) {
++    Update();
++  }
++}
++
++void WrenWindowTheme::DidChangeThemeColor() {
++  Update();
++}
+--- a/chrome/browser/ui/views/frame/browser_widget.h
++++ b/chrome/browser/ui/views/frame/browser_widget.h
+@@ -55,6 +55,8 @@
+ };
+ 
+ // This is a virtual interface that allows system specific browser widgets.
++class WrenWindowTheme;
++
+ class BrowserWidget : public views::Widget,
+                       public views::ContextMenuController {
+  public:
+@@ -174,6 +176,9 @@
+   // The BrowserView is our ClientView. This is a pointer to it.
+   raw_ptr<BrowserView> browser_view_;
+ 
++  // Wren: this window's theme colours, if a Wren theme is on.
++  std::unique_ptr<WrenWindowTheme> wren_window_theme_;
++
+   std::unique_ptr<SystemMenuModelBuilder> menu_model_builder_;
+ 
+   // Used to show the system menu. Only used if
+--- a/chrome/browser/ui/views/frame/browser_widget.cc
++++ b/chrome/browser/ui/views/frame/browser_widget.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/browser_widget.h"
+ 
++#include "chrome/browser/ui/views/frame/wren_window_theme.h"
++
+ #include <memory>
+ #include <utility>
+ 
+@@ -110,6 +112,16 @@
+   // Don't focus anything on creation, selecting a tab will set the focus.
+   set_focus_on_creation(false);
+   views::WidgetStationarityMonitor::GetInstance().TrackWidget(*this);
++
++  wren_window_theme_ = std::make_unique<WrenWindowTheme>(
++      browser_view_->browser(),
++      base::BindRepeating(
++          [](BrowserWidget* widget) {
++            if (widget->GetRootView()) {  // Initialised.
++              widget->ThemeChanged();
++            }
++          },
++          base::Unretained(this)));
+ }
+ 
+ BrowserWidget::~BrowserWidget() {
+@@ -484,6 +496,14 @@
+   key = theme_service->GetColorProviderKey(key, profile);
+   key.custom_theme = GetCustomTheme();
+ 
++  // Wren theme, which wins over browser themes.
++  if (wren_window_theme_ && wren_window_theme_->supplier()) {
++    key.custom_theme = wren_window_theme_->supplier();
++    key.color_mode = wren_window_theme_->is_dark()
++                         ? ui::ColorProviderKey::ColorMode::kDark
++                         : ui::ColorProviderKey::ColorMode::kLight;
++  }
++
+   // Re-apply Widget overrides because GetColorProviderKey might have
+   // overwritten them.
+   if (color_mode_override().has_value()) {
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -3271,6 +3271,7 @@
+   public = [
+     "top_container_view.h",
+     "wren_tab_stack_bar.h",
++    "wren_window_theme.h",
+   ]
+   public_deps = [
+     "//base",
+@@ -3284,6 +3285,7 @@
+   sources = [
+     "top_container_view.cc",
+     "wren_tab_stack_bar.cc",
++    "wren_window_theme.cc",
+   ]
+   public_deps = [ ":top_container_view" ]
+   deps = [
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_ui_prefs.h"
+ 
++#include "chrome/browser/ui/color/wren_theme.h"
++
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -123,6 +125,10 @@
+   registry->RegisterStringPref("wren.workspaces.active", std::string());
+   // Wren: two-level tab stacks in the Classic layout (see WrenTabStackBar).
+   registry->RegisterBooleanPref("wren.tabs.stacks", true);
++  // Wren: theme editor settings (see wren_theme.h).
++  wren_theme::RegisterProfilePrefs(registry);
++  // Wren: open settings in a window of their own.
++  registry->RegisterBooleanPref("wren.settings.own_window", true);
+ #if BUILDFLAG(IS_ANDROID)
+   const uint32_t pref_registration_flags = PrefRegistry::NO_REGISTRATION_FLAGS;
+ #else
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -233,6 +233,23 @@
+   (*s_allowlist)[::prefs::kHeliumShowProgressBar] =
+       settings_api::PrefType::kBoolean;
+   (*s_allowlist)["wren.tabs.stacks"] = settings_api::PrefType::kBoolean;
++  for (const char* pref :
++       {"wren.theme.enabled", "wren.theme.accent_from_page",
++        "wren.theme.incognito.enabled", "wren.settings.own_window"}) {
++    (*s_allowlist)[pref] = settings_api::PrefType::kBoolean;
++  }
++  for (const char* pref :
++       {"wren.theme.coloring_mode", "wren.theme.accent_saturation_limit",
++        "wren.theme.contrast"}) {
++    (*s_allowlist)[pref] = settings_api::PrefType::kNumber;
++  }
++  for (const char* pref :
++       {"wren.theme.background", "wren.theme.foreground",
++        "wren.theme.highlight", "wren.theme.accent",
++        "wren.theme.incognito.background", "wren.theme.incognito.foreground",
++        "wren.theme.incognito.accent"}) {
++    (*s_allowlist)[pref] = settings_api::PrefType::kString;
++  }
+   (*s_allowlist)[::prefs::kHeliumZenMode] = settings_api::PrefType::kBoolean;
+   (*s_allowlist)[::prefs::kHeliumZenModeSidebarPinned] =
+       settings_api::PrefType::kBoolean;
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
+@@ -55,9 +55,153 @@
+       browserLayoutOptions_: {type: Array},
+       zenModePref_: {type: Object},
+       zenModeSidebarPinnedPref_: {type: Object},
++      themePrefs_: {type: Object},
+     };
+   }
+ 
++  // Wren theme editor: the current value of each wren.theme.* pref.
++  protected accessor themePrefs_: Record<string, string|number|boolean> = {};
++
++  protected readonly themeColors_ = [
++    {pref: 'wren.theme.background', label: 'Background'},
++    {pref: 'wren.theme.foreground', label: 'Foreground'},
++    {pref: 'wren.theme.highlight', label: 'Highlight'},
++    {pref: 'wren.theme.accent', label: 'Accent'},
++  ];
++
++  protected readonly incognitoColors_ = [
++    {pref: 'wren.theme.incognito.background', label: 'Background'},
++    {pref: 'wren.theme.incognito.foreground', label: 'Foreground'},
++    {pref: 'wren.theme.incognito.accent', label: 'Accent'},
++  ];
++
++  protected readonly themePresets_: Array<{
++    name: string,
++    values: Record<string, string|number|boolean>,
++  }> = [
++    {
++      name: 'Dark-Side',
++      values: {
++        'wren.theme.background': '#242424',
++        'wren.theme.foreground': '#ffffff',
++        'wren.theme.highlight': '#006ed7',
++        'wren.theme.accent': '#c91616',
++        'wren.theme.coloring_mode': 2,
++        'wren.theme.accent_from_page': true,
++        'wren.theme.accent_saturation_limit': 100,
++        'wren.theme.contrast': 5,
++      },
++    },
++    {
++      name: 'Wren Light',
++      values: {
++        'wren.theme.background': '#f3f3f3',
++        'wren.theme.foreground': '#1f1f1f',
++        'wren.theme.highlight': '#2f6fde',
++        'wren.theme.accent': '#d8d8dc',
++        'wren.theme.coloring_mode': 0,
++        'wren.theme.accent_from_page': false,
++        'wren.theme.accent_saturation_limit': 100,
++        'wren.theme.contrast': 3,
++      },
++    },
++    {
++      name: 'Wren Dark',
++      values: {
++        'wren.theme.background': '#1c1c1e',
++        'wren.theme.foreground': '#f2f2f2',
++        'wren.theme.highlight': '#4d8df6',
++        'wren.theme.accent': '#3a3a3c',
++        'wren.theme.coloring_mode': 0,
++        'wren.theme.accent_from_page': false,
++        'wren.theme.accent_saturation_limit': 100,
++        'wren.theme.contrast': 4,
++      },
++    },
++    {
++      name: 'Paper',
++      values: {
++        'wren.theme.background': '#f4efe6',
++        'wren.theme.foreground': '#2b2620',
++        'wren.theme.highlight': '#b55d2a',
++        'wren.theme.accent': '#d9822b',
++        'wren.theme.coloring_mode': 1,
++        'wren.theme.accent_from_page': false,
++        'wren.theme.accent_saturation_limit': 80,
++        'wren.theme.contrast': 4,
++      },
++    },
++  ];
++
++  private static readonly themePrefKeys_ = [
++    'wren.theme.enabled', 'wren.theme.background', 'wren.theme.foreground',
++    'wren.theme.highlight', 'wren.theme.accent', 'wren.theme.coloring_mode',
++    'wren.theme.accent_from_page', 'wren.theme.accent_saturation_limit',
++    'wren.theme.contrast', 'wren.theme.incognito.enabled',
++    'wren.theme.incognito.background', 'wren.theme.incognito.foreground',
++    'wren.theme.incognito.accent',
++  ];
++
++  private loadThemePrefs_() {
++    chrome.settingsPrivate.getAllPrefs().then(prefs => {
++      const values: Record<string, string|number|boolean> = {};
++      for (const pref of prefs) {
++        if (SettingsAppearanceLayoutPageElement.themePrefKeys_.includes(
++                pref.key)) {
++          values[pref.key] = pref.value;
++        }
++      }
++      this.themePrefs_ = values;
++    });
++  }
++
++  protected setThemePref_(key: string, value: string|number|boolean) {
++    this.themePrefs_ = {...this.themePrefs_, [key]: value};
++    chrome.settingsPrivate.setPref(key, value, '');
++  }
++
++  protected themeColor_(key: string): string {
++    return String(this.themePrefs_[key] ?? '#000000');
++  }
++
++  protected themeNumber_(key: string): number {
++    return Number(this.themePrefs_[key] ?? 0);
++  }
++
++  protected onThemeColorInput_(e: Event) {
++    const input = e.target as HTMLInputElement;
++    const value = input.value.trim();
++    if (/^#[0-9a-fA-F]{6}$/.test(value)) {
++      this.setThemePref_(input.dataset['pref']!, value.toLowerCase());
++    }
++  }
++
++  protected onThemeColorChange_(e: Event) {
++    this.onThemeColorInput_(e);
++  }
++
++  protected onThemeRangeChange_(e: Event) {
++    const input = e.target as HTMLInputElement;
++    this.setThemePref_(input.dataset['pref']!, Number(input.value));
++  }
++
++  protected onThemeModeChange_(e: Event) {
++    const input = e.target as HTMLInputElement;
++    this.setThemePref_('wren.theme.coloring_mode', Number(input.value));
++  }
++
++  protected onThemePresetClick_(e: Event) {
++    const name = (e.currentTarget as HTMLElement).dataset['preset'];
++    const preset = this.themePresets_.find(p => p.name === name);
++    if (!preset) {
++      return;
++    }
++    this.setThemePref_('wren.theme.enabled', true);
++    for (const [key, value] of Object.entries(preset.values)) {
++      this.setThemePref_(key, value);
++    }
++  }
++
+   protected accessor browserLayoutPref_: PrefObject<number>|undefined =
+       undefined;
+   protected accessor zenModePref_: PrefObject<boolean>|undefined = undefined;
+@@ -96,6 +240,14 @@
+       'helium.browser.zen_mode': 'zenModePref_',
+       'helium.browser.zen_mode_sidebar_pinned': 'zenModeSidebarPinnedPref_',
+     });
++    this.loadThemePrefs_();
++    chrome.settingsPrivate.onPrefsChanged.addListener(prefs => {
++      if (prefs.some(
++              p => SettingsAppearanceLayoutPageElement.themePrefKeys_.includes(
++                  p.key))) {
++        this.loadThemePrefs_();
++      }
++    });
+   }
+ 
+   protected showVerticalSettings_(): boolean {
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.html.ts
+@@ -58,6 +58,10 @@
+       label="$i18n{showProgressBar}">
+   </settings-toggle-button>
+   <settings-toggle-button class="hr"
++      pref-key="wren.settings.own_window"
++      label="Open settings in their own window">
++  </settings-toggle-button>
++  <settings-toggle-button class="hr"
+       pref-key="wren.tabs.stacks"
+       label="$i18n{wrenTabStacks}"
+       sub-label="$i18n{wrenTabStacksSubLabel}">
+@@ -80,6 +84,125 @@
+     </settings-toggle-button>
+   </div>
+ </settings-section>
++<settings-section page-title="Theme">
++  <settings-toggle-button
++      pref-key="wren.theme.enabled"
++      label="Use a custom theme"
++      sub-label="Your own window colours, in place of the standard look.">
++  </settings-toggle-button>
++  <div class="wren-theme" ?inert="${!this.themePrefs_['wren.theme.enabled']}"
++      ?dimmed="${!this.themePrefs_['wren.theme.enabled']}">
++    <div class="wren-theme-top">
++      <div class="wren-theme-presets">
++        <div class="wren-theme-label">Presets</div>
++        <div class="wren-theme-preset-row">
++          ${this.themePresets_.map(preset => html`
++            <button class="wren-theme-preset" data-preset="${preset.name}"
++                @click="${this.onThemePresetClick_}">
++              <span class="wren-swatch"
++                  style="background:${preset.values['wren.theme.background']}">
++              </span>
++              <span class="wren-swatch"
++                  style="background:${preset.values['wren.theme.accent']}">
++              </span>
++              ${preset.name}
++            </button>`)}
++        </div>
++      </div>
++      <div class="wren-theme-preview" aria-hidden="true"
++          style="--bg:${this.themeColor_('wren.theme.background')};
++                 --fg:${this.themeColor_('wren.theme.foreground')};
++                 --hl:${this.themeColor_('wren.theme.highlight')};
++                 --accent:${this.themeColor_('wren.theme.accent')}"
++          data-mode="${this.themeNumber_('wren.theme.coloring_mode')}">
++        <div class="preview-tabbar"><span></span><span></span></div>
++        <div class="preview-addressbar"><span></span></div>
++        <div class="preview-page"><span></span></div>
++      </div>
++    </div>
++    <div class="wren-theme-colors">
++      ${this.themeColors_.map(item => html`
++        <label class="wren-color">
++          <span class="wren-theme-label">${item.label}</span>
++          <span class="wren-color-input">
++            <input type="color" data-pref="${item.pref}"
++                .value="${this.themeColor_(item.pref)}"
++                @input="${this.onThemeColorInput_}">
++            <input type="text" data-pref="${item.pref}" spellcheck="false"
++                maxlength="7" .value="${this.themeColor_(item.pref)}"
++                @change="${this.onThemeColorChange_}">
++          </span>
++        </label>`)}
++    </div>
++    <div class="wren-theme-columns">
++      <div>
++        <div class="wren-theme-label">Colouring mode</div>
++        ${[
++          {value: 0, label: 'No accent colour'},
++          {value: 1, label: 'Accent colour on tab bar'},
++          {value: 2, label: 'Accent colour on address bar'},
++          {value: 3, label: 'Unified'},
++        ].map(mode => html`
++          <label class="wren-radio">
++            <input type="radio" name="wren-coloring-mode"
++                value="${mode.value}"
++                .checked="${this.themeNumber_('wren.theme.coloring_mode') ===
++                            mode.value}"
++                @change="${this.onThemeModeChange_}">
++            ${mode.label}
++          </label>`)}
++      </div>
++      <div>
++        <label class="wren-range">
++          <span class="wren-theme-label">Limit accent colour saturation</span>
++          <span>
++            <input type="range" min="0" max="100"
++                data-pref="wren.theme.accent_saturation_limit"
++                .value="${String(this.themeNumber_(
++                    'wren.theme.accent_saturation_limit'))}"
++                @change="${this.onThemeRangeChange_}">
++            ${this.themeNumber_('wren.theme.accent_saturation_limit')} %
++          </span>
++        </label>
++        <label class="wren-range">
++          <span class="wren-theme-label">Colour contrast</span>
++          <span>
++            <input type="range" min="0" max="10"
++                data-pref="wren.theme.contrast"
++                .value="${String(this.themeNumber_('wren.theme.contrast'))}"
++                @change="${this.onThemeRangeChange_}">
++            ${this.themeNumber_('wren.theme.contrast')}
++          </span>
++        </label>
++      </div>
++    </div>
++    <settings-toggle-button class="hr"
++        pref-key="wren.theme.accent_from_page"
++        label="Get accent colour from webpage"
++        sub-label="Uses the site's own colour, or the main colour of its icon.">
++    </settings-toggle-button>
++  </div>
++  <settings-toggle-button class="hr"
++      pref-key="wren.theme.incognito.enabled"
++      label="Separate theme for incognito windows"
++      sub-label="Incognito windows use these colours, so they're easy to tell apart.">
++  </settings-toggle-button>
++  <div class="wren-theme-colors"
++      ?hidden="${!this.themePrefs_['wren.theme.incognito.enabled']}">
++    ${this.incognitoColors_.map(item => html`
++      <label class="wren-color">
++        <span class="wren-theme-label">${item.label}</span>
++        <span class="wren-color-input">
++          <input type="color" data-pref="${item.pref}"
++              .value="${this.themeColor_(item.pref)}"
++              @input="${this.onThemeColorInput_}">
++          <input type="text" data-pref="${item.pref}" spellcheck="false"
++              maxlength="7" .value="${this.themeColor_(item.pref)}"
++              @change="${this.onThemeColorChange_}">
++        </span>
++      </label>`)}
++  </div>
++</settings-section>
+ <!--_html_template_end_-->`;
+   // clang-format on
+ }
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.css
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.css
+@@ -121,3 +121,186 @@
+ .indented-toggles settings-toggle-button {
+   padding-inline-start: 0;
+ }
++
++/* Wren theme editor. */
++.wren-theme {
++  display: flex;
++  flex-direction: column;
++  gap: 16px;
++  padding: 12px var(--cr-section-padding) 8px;
++}
++
++.wren-theme[dimmed] {
++  opacity: 0.45;
++}
++
++.wren-theme-label {
++  color: var(--cr-secondary-text-color);
++  display: block;
++  font-weight: 500;
++  margin-bottom: 6px;
++}
++
++.wren-theme-top {
++  align-items: flex-start;
++  display: flex;
++  gap: 24px;
++  justify-content: space-between;
++}
++
++.wren-theme-preset-row {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.wren-theme-preset {
++  align-items: center;
++  background: var(--cr-hover-background-color);
++  border: 1px solid var(--cr-separator-color);
++  border-radius: 999px;
++  color: var(--cr-primary-text-color);
++  cursor: pointer;
++  display: inline-flex;
++  font: inherit;
++  gap: 4px;
++  padding: 6px 12px 6px 8px;
++}
++
++.wren-theme-preset:hover {
++  border-color: var(--cr-focus-outline-color);
++}
++
++.wren-swatch {
++  border: 1px solid rgba(127, 127, 127, 0.4);
++  border-radius: 50%;
++  display: inline-block;
++  height: 12px;
++  width: 12px;
++}
++
++/* A small window drawn in the chosen colours, like Vivaldi's thumbnail. */
++.wren-theme-preview {
++  background: var(--bg);
++  border: 1px solid var(--cr-separator-color);
++  border-radius: 10px;
++  flex: none;
++  height: 96px;
++  overflow: hidden;
++  width: 168px;
++}
++
++.wren-theme-preview .preview-tabbar {
++  background: color-mix(in srgb, var(--bg) 70%, black);
++  display: flex;
++  gap: 4px;
++  height: 22px;
++  padding: 5px 6px 0;
++}
++
++.wren-theme-preview .preview-tabbar span {
++  background: color-mix(in srgb, var(--fg) 25%, transparent);
++  border-radius: 4px 4px 0 0;
++  width: 36px;
++}
++
++.wren-theme-preview .preview-tabbar span:first-child {
++  background: var(--bg);
++}
++
++.wren-theme-preview .preview-addressbar {
++  background: var(--bg);
++  padding: 5px 8px;
++}
++
++.wren-theme-preview .preview-addressbar span {
++  background: color-mix(in srgb, var(--fg) 14%, var(--bg));
++  border-radius: 4px;
++  display: block;
++  height: 10px;
++}
++
++.wren-theme-preview[data-mode='1'] .preview-tabbar,
++.wren-theme-preview[data-mode='3'] .preview-tabbar,
++.wren-theme-preview[data-mode='2'] .preview-addressbar,
++.wren-theme-preview[data-mode='3'] .preview-addressbar,
++.wren-theme-preview[data-mode='1'] .preview-tabbar span:first-child,
++.wren-theme-preview[data-mode='3'] .preview-tabbar span:first-child {
++  background: var(--accent);
++}
++
++.wren-theme-preview .preview-page {
++  background: color-mix(in srgb, var(--bg) 85%, white);
++  height: 100%;
++  padding: 8px;
++}
++
++.wren-theme-preview .preview-page span {
++  background: var(--hl);
++  border-radius: 3px;
++  display: block;
++  height: 8px;
++  width: 40px;
++}
++
++.wren-theme-colors {
++  display: grid;
++  gap: 12px;
++  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
++  padding: 0 var(--cr-section-padding);
++}
++
++.wren-theme .wren-theme-colors {
++  padding: 0;
++}
++
++.wren-color-input {
++  align-items: center;
++  border: 1px solid var(--cr-separator-color);
++  border-radius: 8px;
++  display: flex;
++  overflow: hidden;
++}
++
++.wren-color-input input[type='color'] {
++  background: none;
++  border: none;
++  height: 32px;
++  padding: 0;
++  width: 36px;
++}
++
++.wren-color-input input[type='text'] {
++  background: transparent;
++  border: none;
++  color: var(--cr-primary-text-color);
++  font-family: monospace;
++  font-size: 14px;
++  min-width: 0;
++  padding: 0 8px;
++  width: 100%;
++}
++
++.wren-theme-columns {
++  display: grid;
++  gap: 24px;
++  grid-template-columns: 1fr 1fr;
++}
++
++.wren-radio {
++  align-items: center;
++  display: flex;
++  gap: 8px;
++  padding: 4px 0;
++}
++
++.wren-range {
++  display: block;
++  margin-bottom: 12px;
++}
++
++.wren-range input[type='range'] {
++  accent-color: var(--cr-checked-color);
++  vertical-align: middle;
++  width: 70%;
++}
+--- a/chrome/browser/ui/chrome_pages.cc
++++ b/chrome/browser/ui/chrome_pages.cc
+@@ -3,6 +3,11 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/chrome_pages.h"
++#include "content/public/common/url_constants.h"
++#include "content/public/browser/navigation_controller.h"
++#include "components/prefs/pref_service.h"
++
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ 
+ #include <stddef.h>
+ 
+@@ -482,10 +487,54 @@
+   BrowserWindowInterface* browser = GetOrCreateBrowserForProfile(profile);
+   ShowSettingsSubPageInTabbedBrowser(browser, sub_page);
+ }
++
++// Wren: settings in a window of their own, as in Vivaldi. Reuses the open
++// one if there is one.
++namespace {
+ 
++bool ShowSettingsInOwnWindow(Profile* profile, const GURL& url) {
++  if (profile->IsOffTheRecord() ||
++      !profile->GetPrefs()->GetBoolean("wren.settings.own_window")) {
++    return false;
++  }
++  for (BrowserWindowInterface* other : GetAllBrowserWindowInterfaces()) {
++    if (other->GetProfile() != profile ||
++        other->GetType() != BrowserWindowInterface::TYPE_POPUP) {
++      continue;
++    }
++    content::WebContents* contents =
++        other->GetTabStripModel()->GetActiveWebContents();
++    if (contents && contents->GetLastCommittedURL().SchemeIs(
++                        content::kChromeUIScheme) &&
++        contents->GetLastCommittedURL().host() == chrome::kChromeUISettingsHost) {
++      if (url.path() != "/" || !url.query().empty()) {
++        contents->GetController().LoadURL(url, content::Referrer(),
++                                          ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
++                                          std::string());
++      }
++      other->GetWindow()->Activate();
++      return true;
++    }
++  }
++  NavigateParams params(profile, url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
++  params.disposition = WindowOpenDisposition::kNewPopup;
++  params.window_action = NavigateParams::WindowAction::kShowWindow;
++  params.window_features.bounds = gfx::Rect(1080, 780);
++  params.window_features.has_width = true;
++  params.window_features.has_height = true;
++  Navigate(&params);
++  return true;
++}
++
++}  // namespace
++
+ void ShowSettingsSubPageInTabbedBrowser(BrowserWindowInterface* browser,
+                                         std::string_view sub_page) {
+   base::RecordAction(UserMetricsAction("ShowOptions"));
++  if (ShowSettingsInOwnWindow(browser->GetProfile(),
++                              GetSettingsUrl(sub_page))) {
++    return;
++  }
+ 
+   // Since the user may be triggering navigation from another UI element such as
+   // a menu, ensure the web contents (and therefore the settings page that is
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.css
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.css
+@@ -103,3 +103,103 @@
+   transition-delay: 0ms;
+   opacity: 0;
+ }
++
++/* Wren: each section has its own icon colour, as in Vivaldi's settings. */
++#people,
++:host-context([settings-refresh-2026]) #people {
++  --cr-nav-menu-item-icon-color: #e8a33b;
++  --cr-nav-menu-item-icon-color-hover: #e8a33b;
++  --cr-nav-menu-item-icon-color-selected: #e8a33b;
++}
++
++#appearance,
++:host-context([settings-refresh-2026]) #appearance {
++  --cr-nav-menu-item-icon-color: #ec7a3c;
++  --cr-nav-menu-item-icon-color-hover: #ec7a3c;
++  --cr-nav-menu-item-icon-color-selected: #ec7a3c;
++}
++
++#privacy,
++:host-context([settings-refresh-2026]) #privacy {
++  --cr-nav-menu-item-icon-color: #4c8df6;
++  --cr-nav-menu-item-icon-color-hover: #4c8df6;
++  --cr-nav-menu-item-icon-color-selected: #4c8df6;
++}
++
++#performance,
++:host-context([settings-refresh-2026]) #performance {
++  --cr-nav-menu-item-icon-color: #36b3c9;
++  --cr-nav-menu-item-icon-color-hover: #36b3c9;
++  --cr-nav-menu-item-icon-color-selected: #36b3c9;
++}
++
++#search,
++:host-context([settings-refresh-2026]) #search {
++  --cr-nav-menu-item-icon-color: #37b88a;
++  --cr-nav-menu-item-icon-color-hover: #37b88a;
++  --cr-nav-menu-item-icon-color-selected: #37b88a;
++}
++
++#defaultBrowser,
++:host-context([settings-refresh-2026]) #defaultBrowser {
++  --cr-nav-menu-item-icon-color: #5aa95a;
++  --cr-nav-menu-item-icon-color-hover: #5aa95a;
++  --cr-nav-menu-item-icon-color-selected: #5aa95a;
++}
++
++#onStartup,
++:host-context([settings-refresh-2026]) #onStartup {
++  --cr-nav-menu-item-icon-color: #e25c5c;
++  --cr-nav-menu-item-icon-color-hover: #e25c5c;
++  --cr-nav-menu-item-icon-color-selected: #e25c5c;
++}
++
++#languages,
++:host-context([settings-refresh-2026]) #languages {
++  --cr-nav-menu-item-icon-color: #a36bd8;
++  --cr-nav-menu-item-icon-color-hover: #a36bd8;
++  --cr-nav-menu-item-icon-color-selected: #a36bd8;
++}
++
++#downloads,
++:host-context([settings-refresh-2026]) #downloads {
++  --cr-nav-menu-item-icon-color: #3f8ff0;
++  --cr-nav-menu-item-icon-color-hover: #3f8ff0;
++  --cr-nav-menu-item-icon-color-selected: #3f8ff0;
++}
++
++#accessibility,
++:host-context([settings-refresh-2026]) #accessibility {
++  --cr-nav-menu-item-icon-color: #7d74ee;
++  --cr-nav-menu-item-icon-color-hover: #7d74ee;
++  --cr-nav-menu-item-icon-color-selected: #7d74ee;
++}
++
++#system,
++:host-context([settings-refresh-2026]) #system {
++  --cr-nav-menu-item-icon-color: #8f8f96;
++  --cr-nav-menu-item-icon-color-hover: #8f8f96;
++  --cr-nav-menu-item-icon-color-selected: #8f8f96;
++}
++
++#reset,
++:host-context([settings-refresh-2026]) #reset {
++  --cr-nav-menu-item-icon-color: #e25c5c;
++  --cr-nav-menu-item-icon-color-hover: #e25c5c;
++  --cr-nav-menu-item-icon-color-selected: #e25c5c;
++}
++
++#extensionsLink,
++:host-context([settings-refresh-2026]) #extensionsLink {
++  --cr-nav-menu-item-icon-color: #d8a23a;
++  --cr-nav-menu-item-icon-color-hover: #d8a23a;
++  --cr-nav-menu-item-icon-color-selected: #d8a23a;
++}
++
++#about-menu,
++:host-context([settings-refresh-2026]) #about-menu {
++  --cr-nav-menu-item-icon-color: #8f8f96;
++  --cr-nav-menu-item-icon-color-hover: #8f8f96;
++  --cr-nav-menu-item-icon-color-selected: #8f8f96;
++}
++
+--- a/chrome/browser/ui/views/frame/multi_contents_background_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_background_view.cc
+@@ -4,12 +4,37 @@
+ 
+ #include "chrome/browser/ui/views/frame/multi_contents_background_view.h"
+ 
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/color/wren_theme.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "components/prefs/pref_service.h"
++
+ #include "chrome/browser/ui/views/frame/themed_background.h"
+ #include "chrome/browser/ui/views/helium/native_frame_materials.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/compositor/layer_solid_color.h"
+ #include "ui/gfx/geometry/rounded_corners_f.h"
+ 
++namespace {
++
++// Wren: with a theme that puts the accent on the address bar, the area around
++// the page uses the window background, so only the toolbar row takes the
++// accent, as in Vivaldi.
++ThemedBackground::ThemeChoice WrenContentBackground(
++    const BrowserView* browser_view) {
++  const Profile* profile = browser_view->browser()->GetProfile();
++  const PrefService* prefs = profile->GetPrefs();
++  const int mode = prefs->GetInteger(wren_theme::kColoringMode);
++  if (!profile->IsIncognitoProfile() &&
++      prefs->GetBoolean(wren_theme::kEnabled) && (mode == 2 || mode == 3)) {
++    return ThemedBackground::kFrameTheme;
++  }
++  return ThemedBackground::kToolbarTheme;
++}
++
++}  // namespace
++
+ MultiContentsBackgroundView::MultiContentsBackgroundView(
+     BrowserView* browser_view)
+     : browser_view_(browser_view) {
+@@ -52,12 +77,14 @@
+   if (helium::ShouldUseNativeFrameMaterials(browser_view_)) {
+     return;
+   }
+-  ThemedBackground::PaintBackground(canvas, this, browser_view_);
++  ThemedBackground::PaintBackground(canvas, this, browser_view_,
++                                    WrenContentBackground(browser_view_));
+ }
+ 
+ ui::LayerType MultiContentsBackgroundView::CalculateLayerType() const {
+   const bool has_custom_image =
+-      !ThemedBackground::GetBackgroundColor(this, browser_view_).has_value();
++      !ThemedBackground::GetBackgroundColor(
++          this, browser_view_, WrenContentBackground(browser_view_)).has_value();
+   const bool use_native_materials =
+       helium::ShouldUseNativeFrameMaterials(browser_view_);
+   return has_custom_image || use_native_materials ? ui::LAYER_TEXTURED
+@@ -66,7 +93,8 @@
+ 
+ void MultiContentsBackgroundView::UpdateSolidLayerColor() {
+   CHECK(layer()->AsSolidColor());
+-  if (auto color = ThemedBackground::GetBackgroundColor(this, browser_view_)) {
++  if (auto color = ThemedBackground::GetBackgroundColor(
++          this, browser_view_, WrenContentBackground(browser_view_))) {
+     layer()->AsSolidColor()->SetColor(SkColor4f::FromColor(*color));
+   }
+ }

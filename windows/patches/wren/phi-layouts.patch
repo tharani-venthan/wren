@@ -1,0 +1,566 @@
+--- a/chrome/browser/ui/helium/helium_layout_state_controller.cc
++++ b/chrome/browser/ui/helium/helium_layout_state_controller.cc
+@@ -26,10 +26,11 @@
+       base::BindRepeating(&HeliumLayoutStateController::NotifyStateChanged,
+                           base::Unretained(this)));
+ 
+-  // Wren has no Compact layout: move a profile saved with it to Classic, so
+-  // the setting reads the same everywhere.
+-  if (pref_service_->GetInteger(prefs::kHeliumLayout) ==
+-      std::to_underlying(HeliumLayoutType::kCompact)) {
++  // Wren has no Compact or Dynamic layout: move a profile saved with either
++  // to Comfortable, so the setting reads the same everywhere.
++  const int saved_layout = pref_service_->GetInteger(prefs::kHeliumLayout);
++  if (saved_layout == std::to_underlying(HeliumLayoutType::kCompact) ||
++      saved_layout == std::to_underlying(HeliumLayoutType::kDynamic)) {
+     pref_service_->SetInteger(prefs::kHeliumLayout,
+                               std::to_underlying(HeliumLayoutType::kClassic));
+   }
+@@ -64,8 +65,10 @@
+ }
+ 
+ void HeliumLayoutStateController::SetBrowserLayout(HeliumLayoutType layout) {
+-  // Wren has no Compact layout; asking for it gives Classic.
+-  if (layout == HeliumLayoutType::kCompact) {
++  // Wren has two layouts, Comfortable (kClassic) and Performance (kVertical).
++  // Compact and Dynamic give Comfortable.
++  if (layout == HeliumLayoutType::kCompact ||
++      layout == HeliumLayoutType::kDynamic) {
+     layout = HeliumLayoutType::kClassic;
+   }
+   pref_service_->SetInteger(prefs::kHeliumLayout, std::to_underlying(layout));
+@@ -78,8 +81,10 @@
+       layout_value > std::to_underlying(HeliumLayoutType::kMaxValue)) {
+     return HeliumLayoutType::kClassic;
+   }
+-  // Wren has no Compact layout. A profile saved with it opens in Classic.
+-  if (layout_value == std::to_underlying(HeliumLayoutType::kCompact)) {
++  // Wren has no Compact or Dynamic layout. A profile saved with either opens
++  // in Comfortable.
++  if (layout_value == std::to_underlying(HeliumLayoutType::kCompact) ||
++      layout_value == std::to_underlying(HeliumLayoutType::kDynamic)) {
+     return HeliumLayoutType::kClassic;
+   }
+ 
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -923,9 +923,6 @@
+       break;
+     case IDC_BROWSER_LAYOUT_CLASSIC:
+       SetBrowserLayout(browser_, HeliumLayoutType::kClassic);
+-      break;
+-    case IDC_BROWSER_LAYOUT_DYNAMIC:
+-      SetBrowserLayout(browser_, HeliumLayoutType::kDynamic);
+       break;
+     case IDC_BROWSER_LAYOUT_VERTICAL:
+       SetBrowserLayout(browser_, HeliumLayoutType::kVertical);
+@@ -1940,7 +1937,6 @@
+   // Helium layout menu
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_MENU, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_CLASSIC, true);
+-  command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_DYNAMIC, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_VERTICAL, true);
+   command_updater_->UpdateCommandEnabled(IDC_BROWSER_LAYOUT_VERTICAL_RIGHT,
+                                          true);
+--- a/chrome/browser/ui/views/frame/system_menu_model_builder.cc
++++ b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
+@@ -187,11 +187,9 @@
+         std::make_unique<ui::SimpleMenuModel>(&menu_delegate_);
+ 
+     browser_layout_menu_contents_->AddCheckItemWithStringId(
+-        IDC_BROWSER_LAYOUT_CLASSIC, IDS_BROWSER_LAYOUT_CLASSIC);
+-    browser_layout_menu_contents_->AddCheckItemWithStringId(
+-        IDC_BROWSER_LAYOUT_DYNAMIC, IDS_BROWSER_LAYOUT_DYNAMIC);
++        IDC_BROWSER_LAYOUT_VERTICAL, IDS_BROWSER_LAYOUT_VERTICAL);
+     browser_layout_menu_contents_->AddCheckItemWithStringId(
+-        IDC_BROWSER_LAYOUT_VERTICAL, IDS_BROWSER_LAYOUT_VERTICAL);
++        IDC_BROWSER_LAYOUT_CLASSIC, IDS_BROWSER_LAYOUT_CLASSIC);
+     auto* layout_controller = HeliumLayoutStateController::From(browser());
+     if (layout_controller && layout_controller->IsVerticalLayout()) {
+       browser_layout_menu_contents_->AddSeparator(ui::NORMAL_SEPARATOR);
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -1962,7 +1962,7 @@
+         Duplicate tab
+       </message>
+       <message name="IDS_SHORTCUT_COMMAND_SWITCH_TO_CLASSIC_LAYOUT" desc="Command name shown on the Settings shortcuts page for switching to the Classic browser layout.">
+-        Switch to Classic layout
++        Switch to Comfortable layout
+       </message>
+       <message name="IDS_SHORTCUT_COMMAND_SWITCH_TO_DYNAMIC_LAYOUT" desc="Command name shown on the Settings shortcuts page for switching to the Dynamic browser layout.">
+         Switch to Dynamic layout
+@@ -1971,7 +1971,7 @@
+         Switch to Compact layout
+       </message>
+       <message name="IDS_SHORTCUT_COMMAND_SWITCH_TO_VERTICAL_LAYOUT" desc="Command name shown on the Settings shortcuts page for switching to the Vertical browser layout.">
+-        Switch to Vertical layout
++        Switch to Performance layout
+       </message>
+       <message name="IDS_SHORTCUT_COMMAND_MOVE_TAB_NEXT" desc="Command name shown on the Settings shortcuts page for moving the current tab to the right.">
+         Move tab right
+@@ -10766,7 +10766,7 @@
+             Browser Layout
+           </message>
+           <message name="IDS_BROWSER_LAYOUT_CLASSIC" desc="In Title Case: Option for classic layout.">
+-            Classic
++            Comfortable
+           </message>
+           <message name="IDS_BROWSER_LAYOUT_DYNAMIC" desc="In Title Case: Option for dynamic layout.">
+             Dynamic
+@@ -10775,7 +10775,7 @@
+             Compact
+           </message>
+           <message name="IDS_BROWSER_LAYOUT_VERTICAL" desc="In Title Case: Option for vertical layout.">
+-            Vertical
++            Performance
+           </message>
+           <message name="IDS_BROWSER_LAYOUT_VERTICAL_RIGHT" desc="In Title Case: Option to move vertical tabs to the right side.">
+             Tabs on Right Side
+@@ -10786,7 +10786,7 @@
+             Browser layout
+           </message>
+           <message name="IDS_BROWSER_LAYOUT_CLASSIC" desc="Option for classic layout.">
+-            Classic
++            Comfortable
+           </message>
+           <message name="IDS_BROWSER_LAYOUT_DYNAMIC" desc="Option for dynamic layout.">
+             Dynamic
+@@ -10795,7 +10795,7 @@
+             Compact
+           </message>
+           <message name="IDS_BROWSER_LAYOUT_VERTICAL" desc="Option for vertical layout.">
+-            Vertical
++            Performance
+           </message>
+           <message name="IDS_BROWSER_LAYOUT_VERTICAL_RIGHT" desc="Option to move vertical tabs to the right side.">
+             Tabs on right side
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -364,7 +364,7 @@
+       Browser layout
+     </message>
+     <message name="IDS_SETTINGS_BROWSER_LAYOUT_CLASSIC" desc="Classic option in the browser layout picker.">
+-      Classic
++      Comfortable
+     </message>
+     <message name="IDS_SETTINGS_BROWSER_LAYOUT_DYNAMIC" desc="Dynamic option in the browser layout picker.">
+       Dynamic
+@@ -373,7 +373,7 @@
+       Compact
+     </message>
+     <message name="IDS_SETTINGS_BROWSER_LAYOUT_VERTICAL" desc="Vertical option in the browser layout picker.">
+-      Vertical
++      Performance
+     </message>
+     <message name="IDS_SETTINGS_TAB_STRIP_RIGHT_ALIGN" desc="Label for the toggle that displays vertical tabs on the right side of the browser window.">
+       Show vertical tabs on right side
+@@ -394,7 +394,7 @@
+       Show tab groups as stacks
+     </message>
+     <message name="IDS_SETTINGS_WREN_TAB_STACKS_SUBLABEL" desc="Explains tab stacks under the toggle.">
+-      Each group takes one place in the tab row, and its tabs open in a second row underneath. Classic layout only.
++      Each group takes one place in the tab row, and its tabs open in a second row underneath, as in Vivaldi. Comfortable layout only.
+     </message>
+     <message name="IDS_SETTINGS_BROWSER_ZEN_MODE" desc="Label for the toggle that enables zen mode, hiding browser chrome until hover.">
+       Frameless mode
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -126,6 +126,7 @@
+   // Wren: the workspace shown last (see WrenWorkspaceSwitcher).
+   registry->RegisterStringPref("wren.workspaces.active", std::string());
+   // Wren: two-level tab stacks in the Classic layout (see WrenTabStackBar).
++  // Off: tab groups show Phi-style, one level. On: Vivaldi-style stacks.
+   registry->RegisterBooleanPref("wren.tabs.stacks", true);
+   // Wren: theme editor settings (see wren_theme.h).
+   wren_theme::RegisterProfilePrefs(registry);
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
+@@ -222,22 +222,19 @@
+   protected accessor zenModeSidebarPinnedPref_: PrefObject<boolean>|undefined =
+       undefined;
+ 
++  // Wren has two layouts, as in Phi: Performance (vertical tabs, address bar
++  // in the sidebar) and Comfortable (horizontal tabs).
+   protected accessor browserLayoutOptions_: BrowserLayoutOption[] = [
+     {
+-      value: BrowserLayout.CLASSIC,
+-      name: loadTimeData.getString('browserLayoutClassic'),
+-      preview: 'classic',
+-    },
+-    {
+-      value: BrowserLayout.DYNAMIC,
+-      name: loadTimeData.getString('browserLayoutDynamic'),
+-      preview: 'dynamic',
+-    },
+-    {
+       value: BrowserLayout.VERTICAL,
+       name: loadTimeData.getString('browserLayoutVertical'),
+       preview: 'vertical',
+     },
++    {
++      value: BrowserLayout.CLASSIC,
++      name: loadTimeData.getString('browserLayoutClassic'),
++      preview: 'classic',
++    },
+   ];
+ 
+   protected accessor tabStripUnificationEnabled_: boolean =
+--- a/components/helium_onboarding/src/pages/Style.svelte
++++ b/components/helium_onboarding/src/pages/Style.svelte
+@@ -13,14 +13,14 @@
+     const layouts = [
+         {
+             value: 2,
+-            name: "Sidebar",
+-            desc: "Tabs down the side, with workspaces. Like Arc and Search.",
++            name: "Performance",
++            desc: "Tabs and the address bar in the sidebar, the page full height. The most room and the lightest.",
+             preview: "sidebar",
+         },
+         {
+             value: 0,
+-            name: "Classic",
+-            desc: "Tabs on top, with two-row tab stacks. Like Vivaldi.",
++            name: "Comfortable",
++            desc: "Tabs along the top with the address bar under them. Familiar.",
+             preview: "classic",
+         },
+     ];
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1700,6 +1700,10 @@
+       size = location_bar_->PreferredSize();
+       break;
+     case DisplayMode::kNormal:
++      if (IsWrenPerformanceLayout()) {
++        size = gfx::Size(0, GetWrenPerformanceHeight(wren_first_row_height_));
++        break;
++      }
+       size = AccessiblePaneView::CalculatePreferredSize(available_size);
+       // Because there are odd cases where something causes one of the views in
+       // the toolbar to report an unreasonable height (see crbug.com/41471763),
+@@ -1790,13 +1794,140 @@
+           show_overflow_button ? "ResponsiveToolbar.OverflowButtonShown"
+                                : "ResponsiveToolbar.OverflowButtonHidden"));
+     }
++  }
++
++  if (display_mode_ == DisplayMode::kNormal && IsWrenPerformanceLayout()) {
++    LayoutWrenPerformance();
++    return;
+   }
+ 
+   // Call super implementation to ensure layout manager and child layouts
+   // happen.
+   LayoutSuperclass<AccessiblePaneView>(this);
++}
++
++namespace {
++constexpr int kWrenRowPadding = 8;          // Sides of the sidebar.
++constexpr int kWrenAddressBarHeight = 32;   // As in Phi.
++constexpr int kWrenAddressBarGap = 4;       // Above the address bar.
++constexpr int kWrenAddressBarBottom = 8;    // Below it, before the tabs.
++constexpr int kWrenButtonGap = 2;
++constexpr int kWrenButtonSize = 28;         // Compact buttons, as in Phi.
++
++gfx::Size WrenButtonSize(views::View* view) {
++  const gfx::Size preferred = view->GetPreferredSize();
++  return gfx::Size(std::min(preferred.width(), kWrenButtonSize),
++                   std::min(preferred.height(), kWrenButtonSize));
+ }
++}  // namespace
+ 
++// static
++int ToolbarView::GetWrenPerformanceHeight(int first_row_height) {
++  return first_row_height + kWrenAddressBarGap + kWrenAddressBarHeight +
++         kWrenAddressBarBottom;
++}
++
++void ToolbarView::SetWrenPerformanceLayout(int first_row_height,
++                                           int leading_inset) {
++  if (wren_first_row_height_ == first_row_height &&
++      wren_leading_inset_ == leading_inset) {
++    return;
++  }
++  wren_first_row_height_ = first_row_height;
++  wren_leading_inset_ = leading_inset;
++  PreferredSizeChanged();
++  InvalidateLayout();
++}
++
++void ToolbarView::LayoutWrenPerformance() {
++  // Children the owner has hidden (by setting or state) stay hidden; the ones
++  // the flex layout dropped for lack of room come back, since each row here
++  // has its own space.
++  std::vector<views::View*> shown;
++  for (views::View* child : children()) {
++    if (!layout_manager_->CanBeVisible(child)) {
++      continue;
++    }
++    if (!child->GetVisible()) {
++      child->SetVisible(true);
++    }
++    shown.push_back(child);
++  }
++  auto is = [](views::View* child, views::View* member) {
++    return member && child == member;
++  };
++  const int row1 = wren_first_row_height_;
++
++  // First row: sidebar button after the window buttons; back, forward and
++  // reload on the right.
++  auto center_in_row1 = [&](views::View* view, int x) {
++    const gfx::Size size = WrenButtonSize(view);
++    view->SetBounds(x, std::max(0, (row1 - size.height()) / 2), size.width(),
++                    size.height());
++    return size.width();
++  };
++  if (vertical_tabs_collapse_button_ &&
++      std::ranges::contains(shown, vertical_tabs_collapse_button_.get())) {
++    center_in_row1(vertical_tabs_collapse_button_, wren_leading_inset_);
++  }
++  int right = width() - kWrenRowPadding;
++  for (views::View* nav : std::initializer_list<views::View*>{
++           reload_.get(), forward_.get(), back_.get()}) {
++    if (nav && std::ranges::contains(shown, nav)) {
++      right -= WrenButtonSize(nav).width();
++      center_in_row1(nav, right);
++      right -= kWrenButtonGap;
++    }
++  }
++
++  // Second row: extension and menu buttons from the right, then the address
++  // bar across the rest.
++  const int row2_y = row1 + kWrenAddressBarGap;
++  right = width() - kWrenRowPadding;
++  for (auto it = shown.rbegin(); it != shown.rend(); ++it) {
++    views::View* child = *it;
++    if (is(child, vertical_tabs_collapse_button_) || is(child, back_) ||
++        is(child, forward_) || is(child, reload_) ||
++        is(child, location_bar_view_) || is(child, home_) ||
++        is(child, avatar_) ||
++        (toolbar_controller_ &&
++         is(child, toolbar_controller_->overflow_button()))) {
++      continue;
++    }
++    // Single buttons are compact; containers (extensions) keep their size.
++    const gfx::Size preferred = child->GetPreferredSize();
++    const gfx::Size size = child->children().empty() ||
++                                   views::IsViewClass<views::Button>(child)
++                               ? WrenButtonSize(child)
++                               : preferred;
++    if (size.IsEmpty()) {
++      child->SetBounds(0, 0, 0, 0);
++      continue;
++    }
++    right -= size.width();
++    child->SetBounds(right,
++                     row2_y + (kWrenAddressBarHeight - size.height()) / 2,
++                     size.width(), size.height());
++    right -= kWrenButtonGap;
++  }
++  if (location_bar_view_) {
++    location_bar_view_->SetBounds(
++        kWrenRowPadding, row2_y,
++        std::max(0, right - kWrenButtonGap - kWrenRowPadding),
++        kWrenAddressBarHeight);
++  }
++  // Home, the profile button and the overflow button have no place here; the
++  // profile is in the app menu.
++  for (views::View* unused : std::initializer_list<views::View*>{
++           home_.get(), avatar_.get(),
++           toolbar_controller_ ? toolbar_controller_->overflow_button()
++                               : nullptr}) {
++    if (unused) {
++      unused->SetBounds(0, 0, 0, 0);
++    }
++  }
++}
++
+ void ToolbarView::OnThemeChanged() {
+   views::AccessiblePaneView::OnThemeChanged();
+   if (!initialized_) {
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.h
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
+@@ -268,6 +268,16 @@
+   gfx::Size GetMinimumSize() const override;
+   void Layout(PassKey) override;
+   void OnThemeChanged() override;
++
++  // Wren Performance layout (as in Phi): the toolbar sits at the top of the
++  // sidebar in two rows. The first row, `first_row_height` tall, has the
++  // sidebar button after `leading_inset` (room for the window buttons) and
++  // back, forward and reload on the right; the second has the address bar
++  // across the sidebar with the extension and menu buttons at its end.
++  // `leading_inset` < 0 turns it off.
++  void SetWrenPerformanceLayout(int first_row_height, int leading_inset);
++  bool IsWrenPerformanceLayout() const { return wren_leading_inset_ >= 0; }
++  static int GetWrenPerformanceHeight(int first_row_height);
+   bool AcceleratorPressed(const ui::Accelerator& acc) override;
+   void ChildPreferredSizeChanged(views::View* child) override;
+   void ChildVisibilityChanged(View* child) override;
+@@ -462,6 +472,11 @@
+   // |location_bar_| is guaranteed to exist. These pointers are owned by the
+   // view hierarchy.
+   raw_ptr<ToolbarButton> vertical_tabs_collapse_button_ = nullptr;
++
++  // Wren Performance layout; see SetWrenPerformanceLayout().
++  void LayoutWrenPerformance();
++  int wren_leading_inset_ = -1;
++  int wren_first_row_height_ = 0;
+   raw_ptr<ToolbarButton> contextual_tasks_button_ = nullptr;
+   raw_ptr<ToolbarButton> back_ = nullptr;
+   raw_ptr<ToolbarButton> forward_ = nullptr;
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -46,6 +46,7 @@
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_background_blur_backdrop.h"
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/helium/frame_corner_radius.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+ #include "chrome/browser/ui/views/infobars/infobar_container_view.h"
+ #include "chrome/browser/ui/views/side_panel/side_panel.h"
+ #include "chrome/browser/ui/views/side_panel/side_panel_animation_content_view.h"
+@@ -74,6 +75,8 @@
+ 
+ // Minimum area next to caption buttons to use as a grab handle.
+ constexpr int kVerticalTabsGrabHandleSize = 40;
++// Wren Performance: the gap above the page, as in Phi.
++constexpr int kWrenPageTopGap = 8;
+ 
+ // Overlap the caption-button exclusion so the toolbar can sit flush
+ // against the frame controls when it is the top-most row.
+@@ -818,6 +821,28 @@
+                      infobar_container_size.height() + contents_size.height();
+ 
+   return gfx::Size(width, height);
++}
++
++bool BrowserViewTabbedLayoutImpl::IsWrenPerformanceLayout() const {
++  if (!layout_data_ ||
++      layout_data_->tab_strip_type != TabStripType::kVertical ||
++      GetHeliumLayout() != HeliumLayoutType::kVertical ||
++      delegate().IsVerticalTabStripRightAligned() ||
++      !delegate().IsToolbarVisible() ||
++      !views::AsViewClass<ToolbarView>(views().toolbar.get())) {
++    return false;
++  }
++  if (layout_data_->window_state != WindowState::kNormal &&
++      layout_data_->window_state != WindowState::kMaximized) {
++    return false;
++  }
++  return !GetZenModeLayoutState(delegate(), /*vertical_tab_strip_active=*/true)
++              .enabled;
++}
++
++int BrowserViewTabbedLayoutImpl::GetWrenPerformanceFirstRowHeight() const {
++  return GetBoundsWithExclusion(layout_data_->revised_params, views().toolbar)
++      .height();
+ }
+ 
+ HeliumLayoutType BrowserViewTabbedLayoutImpl::GetHeliumLayout() const {
+@@ -884,6 +909,11 @@
+   const auto& params = layout_data_->revised_params;
+ 
+   if (delegate().IsToolbarVisible()) {
++    // Wren Performance: the tabs start under the two-row toolbar.
++    if (IsWrenPerformanceLayout()) {
++      return ToolbarView::GetWrenPerformanceHeight(
++          GetWrenPerformanceFirstRowHeight());
++    }
+     return GetBoundsWithExclusion(params, views().toolbar).height();
+   }
+ 
+@@ -1158,6 +1188,28 @@
+ 
+   // When the tabstrip isn't at the top or in constrained widths, the top
+   // container is laid out before all side panels.
++  // Wren Performance: tell the toolbar whether to lay itself out in two rows
++  // for the sidebar, before its size is asked for below.
++  const bool wren_performance = IsWrenPerformanceLayout();
++  int wren_first_row = 0;
++  if (auto* toolbar_view =
++          views::AsViewClass<ToolbarView>(views().toolbar.get())) {
++    if (wren_performance) {
++      wren_first_row = GetWrenPerformanceFirstRowHeight();
++      // Room for the window buttons, which sit over the sidebar's top-left.
++      const int exclusion = base::ClampCeil(
++          layout_data_->revised_params.leading_exclusion.ContentWithPadding()
++              .width());
++      const int sidebar_offset =
++          vertical_tab_strip_bounds.x() -
++          layout_data_->revised_params.visual_client_area.x();
++      toolbar_view->SetWrenPerformanceLayout(
++          wren_first_row, std::max(8, exclusion - sidebar_offset));
++    } else {
++      toolbar_view->SetWrenPerformanceLayout(0, -1);
++    }
++  }
++
+   if (horizontal_layout.force_top_container_to_top &&
+       IsParentedTo(views().top_container, views().browser_view)) {
+     auto& top_container_layout =
+@@ -1221,7 +1273,33 @@
+       }
+     }
+ 
+-    params.SetTop(top_container_layout.bounds.bottom());
++    if (wren_performance && !vertical_tab_strip_bounds.IsEmpty()) {
++      // The toolbar becomes the top of the sidebar; nothing else of the top
++      // container shows (bookmarks live in the sidebar's tab list).
++      const int toolbar_height =
++          ToolbarView::GetWrenPerformanceHeight(wren_first_row);
++      top_container_layout.bounds = gfx::Rect(
++          vertical_tab_strip_bounds.x(),
++          browser_params.visual_client_area.y(),
++          vertical_tab_strip_bounds.width(), toolbar_height);
++      for (auto& [child, child_layout] : top_container_layout.children) {
++        if (child == views().toolbar) {
++          child_layout.bounds = gfx::Rect(0, 0, vertical_tab_strip_bounds.width(),
++                                          toolbar_height);
++          child_layout.visibility = true;
++        } else {
++          child_layout.bounds = gfx::Rect();
++          if (child == views().bookmark_bar ||
++              child == views().top_container_separator) {
++            child_layout.visibility = false;
++          }
++        }
++      }
++      // The page runs the full height beside the sidebar, with a small gap.
++      params.SetTop(browser_params.visual_client_area.y() + kWrenPageTopGap);
++    } else {
++      params.SetTop(top_container_layout.bounds.bottom());
++    }
+ 
+     if (zen.enabled) {
+       AdjustTopContainerForZenMode(top_container_layout, params,
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h
+@@ -102,6 +102,15 @@
+   OrganizerPanelAnimation CalculateOrganizerPanelAnimation() const;
+   VerticalTabStripAnimation CalculateVerticalTabStripAnimation();
+   int GetCollapsedVerticalTabStripRelativeTop() const;
++
++  // Wren Performance layout (as in Phi): vertical tabs with the toolbar at the
++  // top of the sidebar in two rows, and the page running the full height of
++  // the window. Applies to the vertical layout with the sidebar on the left,
++  // outside fullscreen and Frameless mode.
++  bool IsWrenPerformanceLayout() const;
++  // The toolbar's first row in Performance: the height of the window-button
++  // area, as the toolbar would be in a single row.
++  int GetWrenPerformanceFirstRowHeight() const;
+   SeparatorInfo CalculateSeparatorInfo() const;
+   SidePanelContentAnimation CalculateSidePanelContentAnimation() const;
+ 
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -327,5 +327,7 @@
+ }
+ 
+ int GetVerticalTabStripDefaultUncollapsedWidth() {
+-  return IsSpaciousUiDensity() ? 220 : 200;
++  // Wren: wide enough for the Performance layout's address bar and buttons,
++  // as in Phi.
++  return IsSpaciousUiDensity() ? 270 : 256;
+ }
