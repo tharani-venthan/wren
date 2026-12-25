@@ -100,7 +100,7 @@ class ExpoSyncMigrationTest {
         assertEquals("Pixel 9", pairing.deviceName)
         assertEquals(tree, pairing.treeUri)
         assertEquals("Ardia Sync", pairing.subfolder)
-        assertEquals("[\"$tree\",\"Wren Sync\"]", pairing.folderIdentity)
+        assertEquals("[\"$tree\",\"Ardia Sync\"]", pairing.folderIdentity)
         assertTrue(pairing.chainSeen)
         assertEquals(listOf(oldId), pairing.ghosts)
         assertEquals(pairing, records.pairing)
