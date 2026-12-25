@@ -140,7 +140,7 @@ class DeckGeometryTest {
 
     @Test
     fun wallpaperColorsFollowThePhonesRule() {
-        assertTrue(ThemeChoice(color = null, wallpaperColors = null, scheme = "matchMac").usesWallpaper())
+        assertFalse(ThemeChoice(color = null, wallpaperColors = null, scheme = "matchMac").usesWallpaper())
         assertFalse(ThemeChoice(color = "blue", wallpaperColors = null, scheme = "system").usesWallpaper())
         assertTrue(ThemeChoice(color = "blue", wallpaperColors = true, scheme = "system").usesWallpaper())
         assertFalse(ThemeChoice(color = null, wallpaperColors = false, scheme = "system").usesWallpaper())

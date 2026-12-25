@@ -523,8 +523,8 @@ private fun ColumnScope.Welcome(reduced: Boolean, advance: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(OnboardingLayout.wordsGap),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Heading(AnnotatedString("Meet your new favorite browser"), MaterialType.headlineMedium)
-        Text("Get what you want twice as fast.", modifier = Modifier.fillMaxWidth(), style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Heading(AnnotatedString("Meet Wren"), MaterialType.headlineMedium)
+        Text("A light, calm browser.", modifier = Modifier.fillMaxWidth(), style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
     Spacer(Modifier.weight(1f))
     Actions(top = OnboardingLayout.welcomeActionsTop, modifier = Modifier.graphicsLayer { alpha = appear.value.coerceIn(0f, 1f) }) {
@@ -542,8 +542,8 @@ private fun ColumnScope.Blocking(browser: Browser, advance: () -> Unit) {
         "Block Cookie Banners" to SettingKey.BLOCKING_COOKIE_BANNERS,
     ).map { (title, key) -> ListRow(title, ListToggle(on(key)) { browser.store.setFlag(key, it) }) }
     Page(
-        title = accented("Never see another ", "ad", "."),
-        subtitle = "Trackers and cookie banners too.",
+        title = accented("Browse with fewer ", "ads", "."),
+        subtitle = "Fewer trackers and cookie banners too.",
         hero = ArdiaSymbols.handRaisedFill,
         illustration = { OnboardingList(rows) },
     ) {

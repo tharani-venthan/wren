@@ -48,7 +48,6 @@ data class ThemeChoice(
     val tintsNewTabMenu: Boolean = false,
 )
 
-const val FALLBACK_SEED = "ardia"
 
 fun appearanceOf(values: Map<SettingKey, SettingValue>): ThemeChoice {
     fun text(key: SettingKey) = (values[key] as? SettingValue.Text)?.v1
@@ -94,7 +93,8 @@ fun lookOf(choice: ThemeChoice, theme: StoredTheme?, synced: SyncedLook? = null)
     return ProfileLook.forApp(null, syncEnabled = true, profileColor = space.color, profileThemeColors = space.theme?.colors.orEmpty(), profileDarkThemeColors = space.theme?.darkColors)
 }
 
-fun ThemeChoice.usesWallpaper(): Boolean = wallpaperColors ?: (color == null || color !in SeededSchemes.all || color == FALLBACK_SEED)
+/** Wren wears its own colours until someone turns Dynamic Colors on. */
+fun ThemeChoice.usesWallpaper(): Boolean = wallpaperColors == true
 
 private val defaultLightScheme = lightColorScheme(
     primary = Color(0xFF8B4F24),

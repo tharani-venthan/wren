@@ -1,6 +1,6 @@
 # Wren
 
-A light, battery-friendly browser for Mac, Windows and Android. Private test builds.
+A light, battery-friendly browser for Mac, Windows and Android. These are early test builds.
 
 | Folder | What it is |
 |---|---|
