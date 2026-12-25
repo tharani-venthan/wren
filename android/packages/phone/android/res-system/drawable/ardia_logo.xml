@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wren's bird, from wren.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="37dp"
+    android:height="37dp"
+    android:viewportWidth="985.7"
+    android:viewportHeight="985.7">
+    <group android:translateX="-140.1" android:translateY="-143.1">
+        <path android:pathData="M 398.1 143.1 L 867.9 143.1 C 1010.4 143.1 1125.9 258.6 1125.9 401.1 L 1125.9 870.9 C 1125.9 1013.4 1010.4 1128.9 867.9 1128.9 L 398.1 1128.9 C 255.6 1128.9 140.1 1013.4 140.1 870.9 L 140.1 401.1 C 140.1 258.6 255.6 143.1 398.1 143.1Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="143.143" android:endX="0" android:endY="1128.86" android:startColor="#FFF28A3C" android:endColor="#FFDD621F" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M 765 564 C 781 509 815 418 840 362 C 857 325 879 321 904 344 L 950 390 Q 978 418 959 453 L 865 634Z" android:fillColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round" android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="0" android:startY="143.143" android:endX="0" android:endY="1128.86" android:startColor="#FFF28A3C" android:endColor="#FFDD621F" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M 400 590 C 411 557 463 517 511 488 C 572 451 610 445 657 468 C 705 492 785 543 816 568 C 857 601 861 628 854 713 C 850 817 847 840 793 873 Q 759 894 698 924 C 634 955 575 950 516 918 C 426 869 375 825 375 740 C 375 687 386 633 400 590Z" android:fillColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round" android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="0" android:startY="143.143" android:endX="0" android:endY="1128.86" android:startColor="#FFF28A3C" android:endColor="#FFDD621F" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M 307 609 Q 340 596 395 588 C 421 584 443 660 409 650 Q 352 634 307 609Z" android:fillColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round" android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="0" android:startY="143.143" android:endX="0" android:endY="1128.86" android:startColor="#FFF28A3C" android:endColor="#FFDD621F" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M 467 627 C 484 587 540 587 563 629" android:strokeWidth="17" android:strokeLineCap="round" android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="0" android:startY="143.143" android:endX="0" android:endY="1128.86" android:startColor="#FFF28A3C" android:endColor="#FFDD621F" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M 613 705 L 833 618 C 870 602 888 644 867 682 L 802 795 C 780 832 761 845 725 843 C 685 841 625 807 594 779 C 566 754 575 720 613 705Z" android:fillColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round" android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="0" android:startY="143.143" android:endX="0" android:endY="1128.86" android:startColor="#FFF28A3C" android:endColor="#FFDD621F" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

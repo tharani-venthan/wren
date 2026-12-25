@@ -1,0 +1,8 @@
+build/
+.gradle/
+.kotlin/
+target/
+local.properties
+packages/mobile-core/android/core/
+.core.lockf
+.DS_Store

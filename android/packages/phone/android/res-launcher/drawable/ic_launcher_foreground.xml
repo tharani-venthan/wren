@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wren's bird, from wren.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.08116" android:scaleY="0.08116" android:translateX="2.6261" android:translateY="2.3826">
+        <path android:pathData="M 765 564 C 781 509 815 418 840 362 C 857 325 879 321 904 344 L 950 390 Q 978 418 959 453 L 865 634Z" android:fillColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeColor="#FFE8762E" />
+        <path android:pathData="M 400 590 C 411 557 463 517 511 488 C 572 451 610 445 657 468 C 705 492 785 543 816 568 C 857 601 861 628 854 713 C 850 817 847 840 793 873 Q 759 894 698 924 C 634 955 575 950 516 918 C 426 869 375 825 375 740 C 375 687 386 633 400 590Z" android:fillColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeColor="#FFE8762E" />
+        <path android:pathData="M 307 609 Q 340 596 395 588 C 421 584 443 660 409 650 Q 352 634 307 609Z" android:fillColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeColor="#FFE8762E" />
+        <path android:pathData="M 467 627 C 484 587 540 587 563 629" android:strokeWidth="17" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeColor="#FFE8762E" />
+        <path android:pathData="M 613 705 L 833 618 C 870 602 888 644 867 682 L 802 795 C 780 832 761 845 725 843 C 685 841 625 807 594 779 C 566 754 575 720 613 705Z" android:fillColor="#FFFFFFFF" android:strokeWidth="16" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeColor="#FFE8762E" />
+    </group>
+</vector>
