@@ -1,0 +1,36 @@
+# Puts the three finished installers on one download page. The page is a draft:
+# nobody else can see it until it is published by hand on the Releases page.
+name: Prepare the download page
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "Name of this version, such as v0.1.0-test1", type: string, required: true }
+      mac: { description: "Number of the Mac build", type: string, required: true }
+      windows: { description: "Number of the Windows build", type: string, required: true }
+      android: { description: "Number of the Android build", type: string, required: true }
+permissions:
+  contents: write
+  actions: read
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      MAC: ${{ inputs.mac }}
+      WINDOWS: ${{ inputs.windows }}
+      ANDROID: ${{ inputs.android }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gh run download "$MAC" --dir get --name Wren-mac
+          gh run download "$WINDOWS" --dir get --name Wren-windows
+          gh run download "$ANDROID" --dir get --pattern 'Wren-*-android'
+          mkdir files
+          find get -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.apk' \) -exec mv {} files/ \;
+          cd files && ls -l && test "$(ls | wc -l)" = 3
+          sha256sum * | tee ../sha256.txt
+          gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "Wren test version 1" --notes-file ../.github/release-notes.md ./* ../sha256.txt
