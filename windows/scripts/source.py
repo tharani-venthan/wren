@@ -91,6 +91,25 @@ def apply_patches():
             patch_bin_path=_PATCH_BIN)
 
 
+def apply_newest_patch():
+    """
+    Give a carried-on build the last Windows patch, if it started without it.
+    Only the last one: a later patch can change what an earlier one did, so
+    whether an earlier one is in can't be told from the files.
+    """
+    patches_dir = ROOT_DIR / 'patches'
+    newest = list(patches.generate_patches_from_series(patches_dir, resolve=True))[-1]
+    patch_bin = str(patches.find_and_check_patch(patch_bin_path=_PATCH_BIN))
+    is_in = subprocess.run(
+        [patch_bin, '-p1', '--ignore-whitespace', '--dry-run', '--force', '--reverse',
+         '-i', str(newest), '-d', str(SOURCE_TREE)],
+        check=False, stdout=subprocess.DEVNULL).returncode == 0
+    if is_in:
+        get_logger().info('%s is already in', newest.name)
+        return
+    patches.apply_patches([newest], SOURCE_TREE, patch_bin_path=_PATCH_BIN)
+
+
 def substitute():
     """Substitute Google domains and Chromium names, then add translations."""
     domain_substitution.apply_substitution(

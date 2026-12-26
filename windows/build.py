@@ -120,6 +120,8 @@ def main():
     # In CI, later stages resume from the previous stage's build tree.
     if not args.ci or not (SOURCE_TREE / 'BUILD.gn').exists():
         prepare_source(args)
+    else:
+        source.apply_newest_patch()
 
     if not args.ci or not OUT_DIR.exists():
         gn.write_args(args.arm, args.dev)

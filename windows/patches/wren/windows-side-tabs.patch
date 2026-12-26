@@ -1,0 +1,120 @@
+--- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
++++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+@@ -28,6 +28,7 @@
+ #include "chrome/browser/ui/views/frame/minimize_button_metrics_win.h"
+ #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
++#include "chrome/browser/ui/views/frame/themed_background.h"
+ #include "chrome/browser/ui/views/tabs/new_tab_button.h"
+ #include "chrome/browser/ui/views/tabs/tab.h"
+ #include "chrome/browser/ui/views/tabs/tab_strip.h"
+@@ -408,9 +409,10 @@
+   }
+ }
+ 
+-void BrowserFrameViewWin::SetCaptionButtonsOpacity(float) {
++void BrowserFrameViewWin::SetCaptionButtonsOpacity(float opacity) {
++  // Wren: setup hides the toolbar and keeps the window buttons.
+   caption_button_container_->SetCaptionButtonsCanProcessEvents(
+-      !GetBrowserView()->IsZenModeEnabledForLayout() ||
++      opacity > 0.0f || !GetBrowserView()->IsZenModeEnabledForLayout() ||
+       GetBrowserView()->GetTopChromeRevealRatio() > 0.0f);
+ }
+ 
+@@ -472,6 +474,8 @@
+ void BrowserFrameViewWin::OnPaint(gfx::Canvas* canvas) {
+   TRACE_EVENT0("views.frame", "BrowserFrameViewWin::OnPaint");
+   PaintTitlebar(canvas);
++  // Wren: a theme gradient, when there is one, goes over the flat colour.
++  ThemedBackground::PaintWrenGradient(canvas, this, GetBrowserView());
+ }
+ 
+ void BrowserFrameViewWin::Layout(PassKey) {
+@@ -577,8 +581,11 @@
+     return info.tabstrip_preferred_height - WindowTopY() -
+            GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
+   }
++  // Wren: a toolbar in the sidebar takes its height from the window buttons, so
++  // they can't take theirs from it; both would grow without end.
+   if (GetBrowserView()->ShouldDrawVerticalTabStrip() &&
+-      GetBrowserView()->toolbar()) {
++      GetBrowserView()->toolbar() &&
++      !GetBrowserView()->toolbar()->IsWrenPerformanceLayout()) {
+     return GetBrowserView()->toolbar()->GetPreferredSize().height();
+   }
+   return IsMaximized() ? TitlebarMaximizedVisualHeight()
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -53,6 +53,9 @@
+ #include "chrome/browser/ui/views/tabs/organizer/layout_constants.h"
+ #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_host.h"
+ #include "chrome/browser/ui/views/tabs/organizer/organizer_tray_view.h"
++#include "chrome/common/webui_url_constants.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/common/url_constants.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/gfx/geometry/insets.h"
+@@ -66,6 +69,7 @@
+ #include "ui/views/view.h"
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
++#include "url/gurl.h"
+ 
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
+@@ -162,6 +166,24 @@
+         ScaleExtent(revealed_top_padding, state.top_chrome_ratio);
+   }
+   return state;
++}
++
++// The height of window buttons on the page's side of the window; 0 on a Mac.
++int GetWrenWindowButtonsHeight(const BrowserLayoutParams& browser_params) {
++  return base::ClampCeil(
++      browser_params.trailing_exclusion.ContentWithPadding().height());
++}
++
++// Whether the tab in front is Wren's setup.
++bool IsWrenSetupShowing(const views::View* view) {
++  const auto* const browser_view = views::AsViewClass<BrowserView>(view);
++  content::WebContents* const contents =
++      browser_view
++          ? browser_view->browser()->GetTabStripModel()->GetActiveWebContents()
++          : nullptr;
++  return contents && contents->GetVisibleURL().SchemeIs(
++                         content::kChromeUIScheme) &&
++         contents->GetVisibleURL().host() == chrome::kHeliumSetupHost;
+ }
+ 
+ // Maximum portion of the window a "size-restricted" contents-height side panel
+@@ -1327,10 +1349,14 @@
+           }
+         }
+       }
+-      // The page runs the full height beside the sidebar, with a small gap.
++      // The page runs the full height beside the sidebar, with a small gap, or
++      // starts under the window buttons where they are on its side (Windows).
+       // Under the compact sidebar it fills the window.
+       params.SetTop(browser_params.visual_client_area.y() +
+-                    (zen.floating_vertical_tab_strip ? 0 : kWrenPageTopGap));
++                    (zen.floating_vertical_tab_strip
++                         ? 0
++                         : std::max(kWrenPageTopGap,
++                                    GetWrenWindowButtonsHeight(browser_params))));
+     } else {
+       params.SetTop(top_container_layout.bounds.bottom());
+     }
+@@ -1338,6 +1364,12 @@
+     if (zen.enabled) {
+       AdjustTopContainerForZenMode(top_container_layout, params,
+                                    zen.top_chrome_ratio);
++      // Wren: setup fills the window, but not over the window buttons.
++      if (IsWrenSetupShowing(views().browser_view)) {
++        params.SetTop(std::max(params.visual_client_area.y(),
++                               browser_params.visual_client_area.y() +
++                                   GetWrenWindowButtonsHeight(browser_params)));
++      }
+     }
+ 
+     // The floating VTS offset only accounts for toolbar height, but the
