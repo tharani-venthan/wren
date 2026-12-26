@@ -110,6 +110,12 @@ def apply_newest_patch():
     patches.apply_patches([newest], SOURCE_TREE, patch_bin_path=_PATCH_BIN)
 
 
+def copy_setup_screen():
+    """Give a carried-on build the latest setup screen."""
+    subprocess.run([sys.executable, str(ROOT_DIR / 'wren' / 'setup_screen.py'), str(SOURCE_TREE)],
+                   check=True, env={**os.environ, 'PYTHONUTF8': '1'})
+
+
 def substitute():
     """Substitute Google domains and Chromium names, then add translations."""
     domain_substitution.apply_substitution(

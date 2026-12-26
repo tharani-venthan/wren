@@ -6,6 +6,7 @@
     import { corners, isDark, layout, preview, siteTint } from "../lib/look";
     import { getKeyword, searchEngines } from "../lib/browser";
     import { apps, pickedApps } from "../lib/apps";
+    import { platform } from "../lib/platform";
     import { browserIcons, searchEngineIcons, siteIcons } from "../lib/nonfree-icons";
     import { browserIconMap } from "./BrowserProfileGroup.svelte";
     import WrenIcon from "./WrenIcon.svelte";
@@ -56,6 +57,7 @@
     <div
         class="window"
         class:top
+        class:windows={platform.is.windows}
         class:sharp={!$corners}
         class:dark={$isDark}
         style:--ink={ink}
@@ -70,7 +72,15 @@
             <div class="texture {$preview.texture}"></div>
         {/if}
 
-        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="lights">
+            {#if platform.is.windows}
+                <svg viewBox="0 0 64 12">
+                    <path d="M1 6 H11 M27.5 1.5 H36.5 V10.5 H27.5 Z M53 1 L63 11 M63 1 L53 11" />
+                </svg>
+            {:else}
+                <i></i><i></i><i></i>
+            {/if}
+        </div>
         <div class="nav"><i>‹</i><i>›</i></div>
         <div class="address"><b></b><span>Search or enter address</span></div>
         <div class="pins" style:--columns={columns}>
@@ -210,6 +220,13 @@
     }
     .lights i:nth-child(2) { background: #febc2e; }
     .lights i:nth-child(3) { background: #28c840; }
+    .lights svg {
+        height: 1.3cqw;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1;
+        opacity: 0.7;
+    }
 
     .nav {
         left: 19cqw;
@@ -330,6 +347,14 @@
         top: 11.2cqw;
         width: 97.6cqw;
         height: calc(100cqh - 12.4cqw);
+    }
+
+    /* On Windows the window buttons are at the top right, above the page. */
+    .windows .lights { left: auto; right: 1.8cqw; top: 1.6cqw; }
+    .windows:not(.top) .page { top: 4.4cqw; height: calc(100cqh - 5.6cqw); }
+    .windows.top .pins { left: 2cqw; }
+    .windows.top .tab {
+        left: calc(2cqw + var(--pins) * 4.8cqw + var(--i) * 17cqw);
     }
 
     .sharp { border-radius: 3px; }

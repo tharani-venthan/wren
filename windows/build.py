@@ -122,6 +122,7 @@ def main():
         prepare_source(args)
     else:
         source.apply_newest_patch()
+        source.copy_setup_screen()
 
     if not args.ci or not OUT_DIR.exists():
         gn.write_args(args.arm, args.dev)

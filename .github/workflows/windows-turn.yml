@@ -94,3 +94,13 @@ jobs:
       - if: steps.build.outputs.status == 'finished'
         name: Install it and open it
         run: windows/ci/try_installer.ps1 D:\ready
+      # Kept so that the next fix can carry on from here instead of from nothing.
+      - if: steps.build.outputs.status == 'finished'
+        continue-on-error: true
+        timeout-minutes: 35
+        run: windows/ci/stage.ps1 save
+      - if: steps.build.outputs.status == 'finished'
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: actions/upload-artifact@v4
+        with: { name: windows-progress, path: 'D:\save', overwrite: true, compression-level: 0, retention-days: 3 }
