@@ -171,6 +171,25 @@ def move_mouse(x, y):
     time.sleep(0.3)
 
 
+def click_screen(x, y):
+    """A real mouse click at a place on the screen (Windows only)."""
+    if not WIN:
+        return False
+    u = ctypes.windll.user32
+    u.SetCursorPos(int(x), int(y)); time.sleep(0.3)
+    u.mouse_event(2, 0, 0, 0, 0); time.sleep(0.06); u.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(1.5)
+    return True
+
+
+def window_bounds(part):
+    t = find(part)
+    if not t:
+        return None
+    w = call(browser_ws(), "Browser.getWindowForTarget", {"targetId": t["id"]}).get("result", {})
+    return w.get("bounds")
+
+
 def key(vk, ctrl=False):
     """A real key press, as from the keyboard (Windows only)."""
     if not WIN:
@@ -337,6 +356,28 @@ def case_settings():
     has = js("chrome://settings", "(() => { const walk = (n, out) => { if (n.shadowRoot) walk(n.shadowRoot, out); for (const c of n.children || []) walk(c, out); if (n.getAttribute && n.getAttribute('pref-key') === 'wren.link_preview') out.push(n.getAttribute('label')); return out; }; return walk(document.body, []); })()")
     say(isinstance(has, list) and len(has) == 1, "Settings has the link preview switch", has)
     shot("1-settings")
+
+
+def case_menu():
+    """Windows: the menu button beside Minimise, and no three dots by the address bar."""
+    prefs({**BASE, "helium.browser.layout": 2})
+    start("https://example.com")
+    time.sleep(7)
+    activate("example.com")
+    shot("1-window")
+    b = window_bounds("example.com")
+    print("window bounds", b, flush=True)
+    if WIN and b:
+        # Close, Maximise and Minimise are 46 wide each; the menu button is the next one in.
+        click_screen(b["left"] + b["width"] - 8 - 161, b["top"] + 18)
+        shot("2-menu-open")
+        key(0x1B)
+        shot("3-menu-closed")
+        still = pages()
+        say(any("example.com" in u for u in still), "the window is still there after opening and closing the menu", still)
+    prefs_now = set_pref("helium.browser.show_menu_button", True)
+    activate("example.com")
+    shot("4-three-dots-turned-back-on")
 
 
 cases = {k[5:]: v for k, v in globals().items() if k.startswith("case_")}
