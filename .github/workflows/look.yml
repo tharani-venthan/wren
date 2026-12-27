@@ -6,9 +6,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: ["52171106844"]
+        build: ["52175017130"]
         name: [new]
-        case: [smoothsaver, smoothplain]
+        case: [smoothsaver, smoothplain, sidebar, lasttab, lasttabtop, newtab, peek, settings, menu]
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }

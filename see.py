@@ -471,6 +471,12 @@ def smooth(saver_state):
 def case_smoothsaver():
     typical = smooth(3)
     say(typical is not None and typical < 25, "with Energy Saver on, the sidebar still slides at the screen's full rate", f"{typical} ms between frames")
+    # And when the interface is still, a web page that keeps moving must still be limited: that is where the saving is.
+    open_tab("data:text/html,<style>@keyframes s{to{transform:rotate(360deg)}}div{width:120px;height:120px;background:teal;animation:s 1s linear infinite}</style><div></div>", 4)
+    gaps = frame_gaps(trace_while("data:text/html", "1", 1.5))
+    page = sorted(gaps)[len(gaps) // 2] if gaps else None
+    print(f"a moving web page, interface still: gaps ms {gaps[:16]}", flush=True)
+    say(page is not None and page > 25, "with Energy Saver on, a moving web page is still limited while the interface is still", f"{page} ms between frames")
 
 
 def case_smoothplain():
