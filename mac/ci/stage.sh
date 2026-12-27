@@ -40,5 +40,8 @@ case "$1" in
     (cd build/src && third_party/siso/cipd/siso fs export -C out/Default) > "$RUNNER_TEMP/state.json"
     python3 ci/restore_times.py "$RUNNER_TEMP/state.json"
     rm "$RUNNER_TEMP/state.json"
+    # Changes made since that build started go on now, so only they are rebuilt.
+    python3 wren/overlay.py build/src
+    python3 wren/setup_screen.py build/src
     ;;
 esac

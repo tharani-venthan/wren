@@ -1,0 +1,440 @@
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -187,7 +187,14 @@
+   // Wren: extensions live in the site menu, and the profile in the app menu.
+   registry->RegisterBooleanPref(prefs::kShowAvatarButton, false);
+   registry->RegisterBooleanPref(prefs::kShowExtensionsButton, false);
++  // Wren: on the Mac the menu bar already holds everything the three-dot
++  // menu does, so the button starts hidden there, as in Ardia. It can be
++  // brought back under Customise > Toolbar.
++#if BUILDFLAG(IS_MAC)
++  registry->RegisterBooleanPref(prefs::kShowMenuButton, false);
++#else
+   registry->RegisterBooleanPref(prefs::kShowMenuButton, true);
++#endif
+   registry->RegisterBooleanPref(prefs::kShowMediaButton, true);
+   registry->RegisterBooleanPref(prefs::kShowVerticalTabsCollapseButton, true);
+   registry->RegisterBooleanPref(prefs::kShowDynamicNewTabButton, true);
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -303,7 +303,15 @@
+               Item(IDS_CUSTOMIZE_TOUCH_BAR)
+                   .tag(IDC_CUSTOMIZE_TOUCH_BAR)
+                   .action(@selector(toggleTouchBarCustomizationPalette:))
++                  .remove_if(is_pwa),
++              // Wren: these two were only in the three-dot menu, which is
++              // hidden on the Mac.
++              Item(IDS_SHOW_CUSTOMIZE_CHROME_SIDE_PANEL)
++                  .command_id(IDC_SHOW_CUSTOMIZE_CHROME_SIDE_PANEL)
+                   .remove_if(is_pwa),
++              Item(IDS_SHOW_TRANSLATE)
++                  .command_id(IDC_SHOW_TRANSLATE)
++                  .remove_if(is_pwa),
+               Item().is_separator(),
+               Item(IDS_STOP_MENU_MAC)
+                   .command_id(IDC_STOP),
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -17,6 +17,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/auto_reset.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
+ #include "base/command_line.h"
+@@ -59,6 +60,7 @@
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_bubble.h"
+ #include "chrome/browser/ui/tab_ui_helper.h"
+@@ -145,6 +147,33 @@
+ 
+ TabGroupModelFactory* factory_instance = nullptr;
+ 
++// Wren: true if closing `closing` would take away the tab the user is on and
++// leave no unpinned tab in a normal window that is staying open.
++bool WrenNeedsNewTabBeforeClosing(
++    TabStripModel* model,
++    TabStripModelDelegate* delegate,
++    const std::vector<content::WebContents*>& closing) {
++  if (!delegate->IsNormalWindow() || browser_shutdown::HasShutdownStarted()) {
++    return false;
++  }
++  BrowserWindowInterface* browser = delegate->GetBrowserWindowInterface();
++  if (!browser || !browser->capabilities() ||
++      browser->capabilities()->IsAttemptingToCloseBrowser()) {
++    return false;
++  }
++  content::WebContents* active = model->GetActiveWebContents();
++  if (!active || !std::ranges::contains(closing, active)) {
++    return false;
++  }
++  for (int i = 0; i < model->count(); ++i) {
++    if (!model->IsTabPinned(i) &&
++        !std::ranges::contains(closing, model->GetWebContentsAt(i))) {
++      return false;
++    }
++  }
++  return true;
++}
++
+ // Works similarly to base::AutoReset but checks for access from the wrong
+ // thread as well as ensuring that the previous value of the re-entrancy guard
+ // variable was false.
+@@ -4330,6 +4359,18 @@
+ 
+   if (filtered_items.empty()) {
+     return;
++  }
++
++  // Wren: closing the tab you are on never drops you onto a pinned tab, and
++  // closing the last tab never closes the window. A new tab opens first and
++  // takes the place. Closing the window itself and moving tabs out are not
++  // closes of this kind and are left alone.
++  if (!closing_all_ &&
++      WrenNeedsNewTabBeforeClosing(this, delegate_, filtered_items)) {
++    // Some callers hold the guard for the whole close; nothing has changed
++    // yet at this point, so adding the tab is safe.
++    base::AutoReset<bool> allow_add(&reentrancy_guard_, false);
++    delegate_->AddTabAt(GURL(), -1, true);
+   }
+ 
+   const bool closing_all = static_cast<int>(filtered_items.size()) == count();
+--- a/chrome/browser/ui/views/frame/browser_frame_view_mac.h
++++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.h
+@@ -110,6 +110,11 @@
+ 
+   void UpdateCaptionButtonPlaceholderContainerBackground();
+ 
++  // Wren: keeps the window buttons on the first row of the sidebar's toolbar.
++  // The Mac only re-places them when its own frame is laid out, so that is
++  // asked for whenever the place changes.
++  void UpdateWrenWindowButtons();
++
+   // Toggle the visibility of the web_app_frame_toolbar_view() for PWAs with
+   // window controls overlay display override when entering full screen or when
+   // toolbar style is changed.
+@@ -147,6 +152,19 @@
+   // Used to track the current toolbar style.
+   std::optional<remote_cocoa::mojom::ToolbarVisibilityStyle>
+       current_toolbar_style_;
++
++  // Wren: the window buttons' place last given to the window.
++  float wren_buttons_centre_y_ = -1;
++  float wren_buttons_extra_inset_ = 0;
+ };
+ 
++// Wren: where the Mac's window buttons belong while the toolbar is in the
++// sidebar: `centre_y` is the middle of the toolbar's first row, measured from
++// the top of the window, and `extra_inset` is how far the sidebar itself is
++// in from the window's edge when it floats. Returns false when the buttons
++// are not over the sidebar's toolbar, and the usual place is right.
++bool GetWrenWindowButtonsPlace(BrowserView* browser_view,
++                               float* centre_y,
++                               float* extra_inset);
++
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_BROWSER_FRAME_VIEW_MAC_H_
+--- a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
+@@ -651,6 +651,56 @@
+     LayoutWindowControlsOverlay();
+   }
+   LayoutSuperclass<BrowserFrameView>(this);
++  UpdateWrenWindowButtons();
++}
++
++bool GetWrenWindowButtonsPlace(BrowserView* browser_view,
++                               float* centre_y,
++                               float* extra_inset) {
++  ToolbarView* toolbar = browser_view ? browser_view->toolbar() : nullptr;
++  if (!toolbar || !toolbar->IsWrenPerformanceLayout() ||
++      toolbar->wren_first_row_height() <= 0 || !toolbar->GetVisible() ||
++      browser_view->IsVerticalTabStripRightAligned()) {
++    return false;
++  }
++  // The toolbar's top in the window. A hidden sidebar slides off sideways, so
++  // this stays put while it moves.
++  gfx::Point top;
++  views::View::ConvertPointToWidget(toolbar, &top);
++  *centre_y = top.y() + toolbar->wren_first_row_height() / 2.0f;
++  // The floating sidebar rests this far in from the window's edge (the
++  // padding in BrowserViewTabbedLayoutImpl).
++  const bool floating = browser_view->IsZenModeEnabledForLayout() &&
++                        !browser_view->IsZenModeSideChromePinned();
++  *extra_inset = floating ? 8.0f : 0.0f;
++  return true;
++}
++
++void BrowserFrameViewMac::UpdateWrenWindowButtons() {
++  if (!GetWidget()) {
++    return;
++  }
++  float centre_y = -1;
++  float extra_inset = 0;
++  if (!GetWrenWindowButtonsPlace(GetBrowserView(), &centre_y, &extra_inset)) {
++    centre_y = -1;
++    extra_inset = 0;
++  }
++  if (centre_y == wren_buttons_centre_y_ &&
++      extra_inset == wren_buttons_extra_inset_) {
++    return;
++  }
++  wren_buttons_centre_y_ = centre_y;
++  wren_buttons_extra_inset_ = extra_inset;
++  NSWindow* window = GetWidget()->GetNativeWindow().GetNativeNSWindow();
++  // BrowserNativeWidgetWindow's property, set by name so that this file
++  // needn't depend on the window's own target.
++  if ([window respondsToSelector:NSSelectorFromString(
++                                     @"setWrenWindowButtonsExtraInset:")]) {
++    [window setValue:@(extra_inset) forKey:@"wrenWindowButtonsExtraInset"];
++  }
++  // The window's own frame view places the buttons when it is laid out.
++  window.contentView.superview.needsLayout = YES;
+ }
+ 
+ ///////////////////////////////////////////////////////////////////////////////
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+@@ -40,6 +40,7 @@
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view.h"
++#include "chrome/browser/ui/views/frame/browser_frame_view_mac.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/browser_widget.h"
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+@@ -239,6 +240,14 @@
+     if (!browser_view_->ShouldDrawTabStrip()) {
+       *titlebar_height += kWebAppMenuMargin * 2;
+     }
++    // Wren: with the toolbar in the sidebar, the window buttons share its
++    // first row. The Mac centres them in this height, so it is twice the
++    // distance from the top of the window to the middle of that row.
++    float centre_y = 0;
++    float extra_inset = 0;
++    if (GetWrenWindowButtonsPlace(browser_view_, &centre_y, &extra_inset)) {
++      *titlebar_height = centre_y * 2;
++    }
+   } else {
+     *override_titlebar_height = false;
+     *titlebar_height = 0;
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -1233,9 +1233,35 @@
+               : vertical_tab_strip_bounds.x() -
+                     layout_data_->revised_params.visual_client_area.x();
+       toolbar_view->SetWrenPerformanceLayout(
+-          wren_first_row, std::max(8, exclusion - sidebar_offset));
++          wren_first_row,
++          std::max(GetLayoutConstant(
++                       LayoutConstant::kVerticalTabStripHorizontalPadding),
++                   exclusion - sidebar_offset));
+     } else {
+       toolbar_view->SetWrenPerformanceLayout(0, -1);
++    }
++    // Wren: in the compact sidebar the toolbar is the top of the floating
++    // card that the tabs continue, so it takes the card's rounded top corners
++    // and its outline. Anywhere else it is a plain strip.
++    if (auto* const toolbar_background =
++            toolbar_view->background()
++                ? toolbar_view->background()->AsA<CustomCornersBackground>()
++                : nullptr) {
++      CustomCornersBackground::Corners corners;
++      CustomCornersBackground::Outline outline;
++      if (wren_performance && zen.floating_vertical_tab_strip) {
++        CustomCornersBackground::Corner rounded;
++        rounded.type = CustomCornersBackground::CornerType::kRounded;
++        rounded.radius = GetGenericFrameRadius();
++        corners[CornerOrientation::kTopLeading] = rounded;
++        corners[CornerOrientation::kTopTrailing] = rounded;
++        outline.color.color = kColorToolbarContentAreaSeparator;
++        outline.top = true;
++        outline.leading = true;
++        outline.trailing = true;
++      }
++      toolbar_background->SetCorners(corners);
++      toolbar_background->SetOutline(outline);
+     }
+   }
+ 
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ 
+ #include "chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+ 
+ #include <algorithm>
+ #include <optional>
+@@ -366,10 +367,20 @@
+ void VerticalTabStripRegionView::SetFloatingStyleForLayout(FloatingStyle style,
+                                                            int corner_radius,
+                                                            bool below_toolbar) {
++  // Wren: in the compact sidebar the toolbar slides out with the tabs and
++  // sits right above them. The two are drawn as one card: the toolbar has the
++  // card's top (see BrowserViewTabbedLayoutImpl), so this part has no top
++  // edge of its own and no extra space above its first row.
++  BrowserView* const browser = browser_view();
++  const bool joined = style == FloatingStyle::kDetached && below_toolbar &&
++                      browser && browser->toolbar() &&
++                      browser->toolbar()->IsWrenPerformanceLayout();
+   if (floating_style_ == style && floating_corner_radius_ == corner_radius &&
+-      floating_below_toolbar_ == below_toolbar) {
++      floating_below_toolbar_ == below_toolbar &&
++      wren_joined_to_toolbar_ == joined) {
+     return;
+   }
++  wren_joined_to_toolbar_ = joined;
+   floating_style_ = style;
+   floating_corner_radius_ = corner_radius;
+   floating_below_toolbar_ = below_toolbar;
+@@ -393,7 +404,8 @@
+ 
+     // An attached tab strip keeps the side along the window edge square, and
+     // below the toolbar its top joins it like the unexpanded strip does.
+-    const bool round_top = style == FloatingStyle::kDetached || !below_toolbar;
++    const bool round_top =
++        (style == FloatingStyle::kDetached || !below_toolbar) && !joined;
+     const bool round_leading = style != FloatingStyle::kAttachedLeading;
+     const bool round_trailing = style != FloatingStyle::kAttachedTrailing;
+     if (round_leading) {
+@@ -936,6 +948,9 @@
+             : 1.0f - top_chrome_ratio;
+     top_padding = base::ClampRound(
+         GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) * ratio);
++  }
++  if (wren_joined_to_toolbar_) {
++    top_padding = 0;
+   }
+ 
+   interior_margin_ = gfx::Insets::TLBR(top_padding, 0, padding, 0);
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -232,6 +232,8 @@
+   FloatingStyle floating_style_ = FloatingStyle::kNone;
+   int floating_corner_radius_ = 0;
+   bool floating_below_toolbar_ = false;
++  // Wren: floating right under the sidebar's toolbar, as one card with it.
++  bool wren_joined_to_toolbar_ = false;
+ 
+   // Padding around the content area, set by UpdateInteriorMargin().
+   gfx::Insets interior_margin_;
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+@@ -31,7 +31,9 @@
+ namespace {
+ 
+ // Wren: the room under the tiles, before the rest of the tabs.
+-constexpr int kTilesBottomPadding = 4;
++// With the tab rows' own margin this leaves the same space under the tiles
++// as the toolbar leaves above them.
++constexpr int kTilesBottomPadding = 2;
+ constexpr int kTilesCollapsedTopPadding = 6;
+ 
+ std::unique_ptr<PinnedTabContainerView::LayoutManager>
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1812,7 +1812,6 @@
+ }
+ 
+ namespace {
+-constexpr int kWrenRowPadding = 8;          // Sides of the sidebar.
+ constexpr int kWrenAddressBarHeight = 32;   // As in Phi.
+ constexpr int kWrenAddressBarGap = 4;       // Above the address bar.
+ constexpr int kWrenAddressBarBottom = 8;    // Below it, before the tabs.
+@@ -1895,6 +1894,10 @@
+     return member && child == member;
+   };
+   const int row1 = wren_first_row_height_;
++  // The sides of the sidebar: the same as the tiles and tabs underneath, so
++  // the address bar's edges line up with theirs.
++  const int row_padding =
++      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+ 
+   // First row: sidebar button after the window buttons; back, forward and
+   // reload on the right.
+@@ -1908,7 +1911,7 @@
+       std::ranges::contains(shown, vertical_tabs_collapse_button_.get())) {
+     center_in_row1(vertical_tabs_collapse_button_, wren_leading_inset_);
+   }
+-  int right = width() - kWrenRowPadding;
++  int right = width() - row_padding;
+   for (views::View* nav : std::initializer_list<views::View*>{
+            reload_.get(), forward_.get(), back_.get()}) {
+     if (nav && std::ranges::contains(shown, nav)) {
+@@ -1921,7 +1924,7 @@
+   // Second row: extension and menu buttons from the right, then the address
+   // bar across the rest.
+   const int row2_y = row1 + kWrenAddressBarGap;
+-  right = width() - kWrenRowPadding;
++  right = width() - row_padding;
+   for (auto it = shown.rbegin(); it != shown.rend(); ++it) {
+     views::View* child = *it;
+     if (is(child, vertical_tabs_collapse_button_) || is(child, back_) ||
+@@ -1950,8 +1953,8 @@
+   }
+   if (location_bar_view_) {
+     location_bar_view_->SetBounds(
+-        kWrenRowPadding, row2_y,
+-        std::max(0, right - kWrenButtonGap - kWrenRowPadding),
++        row_padding, row2_y,
++        std::max(0, right - kWrenButtonGap - row_padding),
+         kWrenAddressBarHeight);
+   }
+   // Home, the profile button and the overflow button have no place here; the
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.h
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
+@@ -281,6 +281,9 @@
+   // `leading_inset` < 0 turns it off.
+   void SetWrenPerformanceLayout(int first_row_height, int leading_inset);
+   bool IsWrenPerformanceLayout() const { return wren_leading_inset_ >= 0; }
++  // The height of the first row (sidebar, back, forward, reload) when the
++  // toolbar is in the sidebar. The window buttons are centred on it.
++  int wren_first_row_height() const { return wren_first_row_height_; }
+   static int GetWrenPerformanceHeight(int first_row_height);
+   bool AcceleratorPressed(const ui::Accelerator& acc) override;
+   void ChildPreferredSizeChanged(views::View* child) override;
+--- a/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
++++ b/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
+@@ -28,6 +28,11 @@
+ // (see https://crbug.com/373722654)
+ @property(nonatomic)
+     NSTitlebarAccessoryViewController* thinTitlebarViewController;
++
++// Wren: how much further in from the window's edge than usual the window
++// buttons sit. Above zero when the sidebar they belong to floats as a card
++// inside the window. Set by the browser's frame view.
++@property(nonatomic) CGFloat wrenWindowButtonsExtraInset;
+ @end
+ 
+ #endif  // COMPONENTS_REMOTE_COCOA_APP_SHIM_BROWSER_NATIVE_WIDGET_WINDOW_MAC_H_
+--- a/components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm
++++ b/components/remote_cocoa/app_shim/browser_native_widget_window_mac.mm
+@@ -81,7 +81,13 @@
+   // Both macOS 15- and macOS 26+ use the same inset here, but
+   // 1px is invisible on macOS 15- for some reason. Ideally it should be 11px here,
+   // but since it appears visually to be 11, we just use 10 here for both styles.
+-  return 10.0;
++  // Wren: plus the floating sidebar's own inset, if the buttons sit in it.
++  CGFloat extra = 0;
++  if (auto* window =
++          base::apple::ObjCCast<BrowserNativeWidgetWindow>(self.window)) {
++    extra = window.wrenWindowButtonsExtraInset;
++  }
++  return 10.0 + extra;
+ }
+ 
+ // Override -_getCachedWindowCornerRadius rather than -_cornerRadius because the
+@@ -168,6 +174,7 @@
+ }
+ 
+ @synthesize thinTitlebarViewController = _thinTitlebarViewController;
++@synthesize wrenWindowButtonsExtraInset = _wrenWindowButtonsExtraInset;
+ 
+ // NSWindow (PrivateAPI) overrides.
+ 

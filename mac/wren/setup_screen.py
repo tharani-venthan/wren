@@ -28,6 +28,9 @@ def main():
     files = sorted(p.relative_to(HERE) for p in HERE.rglob("*") if p.is_file())
     for f in files:
         source, target = (tree / f, HERE / f) if save else (HERE / f, tree / f)
+        # Left alone when it is the same, so a carried-on build doesn't redo it.
+        if target.is_file() and target.read_bytes() == source.read_bytes():
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
     if not save:

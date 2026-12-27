@@ -121,7 +121,7 @@ def main():
     if not args.ci or not (SOURCE_TREE / 'BUILD.gn').exists():
         prepare_source(args)
     else:
-        source.apply_newest_patch()
+        source.lay_over_newer_files()
         source.copy_setup_screen()
 
     if not args.ci or not OUT_DIR.exists():
