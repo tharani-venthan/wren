@@ -380,6 +380,26 @@ def case_menu():
     shot("4-three-dots-turned-back-on")
 
 
+def case_lights():
+    """Mac: where the window buttons sit against the sidebar's first row, normal and compact."""
+    prefs({**BASE, "helium.browser.layout": 2})
+    start("https://example.com")
+    time.sleep(8)
+    shot("1-normal-sidebar")
+    set_pref("wren.sidebar.compact", True)
+    time.sleep(1)
+    # A new tab puts the cursor in the address bar, which is in the sidebar.
+    open_tab("chrome://newtab", 3)
+    shot("2-compact-with-address-bar-focused")
+    activate("example.com")
+    shot("3-compact")
+    set_pref("wren.sidebar.compact", False)
+    time.sleep(2)
+    set_pref("helium.browser.layout", 0)
+    activate("example.com")
+    shot("4-tabs-on-top")
+
+
 cases = {k[5:]: v for k, v in globals().items() if k.startswith("case_")}
 proc = None
 try:
