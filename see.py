@@ -451,6 +451,18 @@ def smooth(saver_state):
         if gaps:
             results_ms.append(sorted(gaps)[len(gaps) // 2])
         print(f"sidebar {'hides' if value else 'shows'}: {len(gaps) + 1} frames, gaps ms {gaps[:24]}", flush=True)
+        if value:
+            # What held frames back, and how often the browser's own interface was asked to draw.
+            import collections
+            procs = {e["pid"]: e["args"]["name"] for e in events if e.get("ph") == "M" and e.get("name") == "process_name"}
+            reasons = collections.Counter(e.get("args", {}).get("reason") for e in events if e.get("name") == "SendBeginFrameDecision")
+            ui = sorted(e["ts"] for e in events if e.get("name") == "Scheduler::BeginFrame" and procs.get(e["pid"]) == "Browser")
+            ui_gaps = [round((y - x) / 1000, 1) for x, y in zip(ui, ui[1:])]
+            intervals = collections.Counter(e.get("args", {}).get("begin_frame_args", {}).get("interval_delta_us") for e in events
+                                            if e.get("name") == "ExternalBeginFrameSource::OnBeginFrame" and procs.get(e["pid"]) == "Browser")
+            layouts = sum(1 for e in events if e.get("name") == "BrowserView::Layout")
+            names = collections.Counter(e["name"] for e in events if procs.get(e.get("pid")) == "Browser" and ("Throttle" in e.get("name", "") or "Animation" in e.get("name", "")))
+            print(f"  decisions {dict(reasons)}; interface frame gaps {ui_gaps[:16]}; interface intervals {dict(intervals)}; layouts {layouts}; {dict(names.most_common(6))}", flush=True)
     typical = sorted(results_ms)[len(results_ms) // 2] if results_ms else None
     print(f"typical gap between frames: {typical} ms (16.7 is 60 a second, 33 is 30 a second)", flush=True)
     return typical
