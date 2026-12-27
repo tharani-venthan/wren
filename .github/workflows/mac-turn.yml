@@ -50,6 +50,13 @@ jobs:
       - if: inputs.resume && inputs.from_run != ''
         uses: actions/download-artifact@v4
         with: { name: mac-progress, path: "${{ runner.temp }}/save", run-id: "${{ inputs.from_run }}", github-token: "${{ github.token }}" }
+      # A long build takes the files changed since it started at each turn,
+      # so fixes made meanwhile are in the app it ends with.
+      - if: inputs.resume
+        name: Take the newest changes
+        run: |
+          git fetch --depth 1 origin main
+          git checkout FETCH_HEAD -- mac/wren mac/ci
       - if: inputs.resume
         run: mac/ci/stage.sh load
       - name: Build
