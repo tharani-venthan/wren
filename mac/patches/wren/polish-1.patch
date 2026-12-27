@@ -105,14 +105,16 @@
    // Wren: theme editor settings (see wren_theme.h).
    wren_theme::RegisterProfilePrefs(registry);
    // Wren: open settings in a window of their own.
-@@ -187,7 +189,14 @@
+@@ -187,7 +189,16 @@
    // Wren: extensions live in the site menu, and the profile in the app menu.
    registry->RegisterBooleanPref(prefs::kShowAvatarButton, false);
    registry->RegisterBooleanPref(prefs::kShowExtensionsButton, false);
 +  // Wren: on the Mac the menu bar already holds everything the three-dot
-+  // menu does, so the button starts hidden there, as in Ardia. It can be
-+  // brought back under Customise > Toolbar.
-+#if BUILDFLAG(IS_MAC)
++  // menu does, so the button starts hidden there, as in Ardia. On Windows a
++  // menu button sits beside the window buttons instead (see
++  // BrowserCaptionButtonContainer). It can be brought back under Customise >
++  // Toolbar.
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 +  registry->RegisterBooleanPref(prefs::kShowMenuButton, false);
 +#else
    registry->RegisterBooleanPref(prefs::kShowMenuButton, true);
@@ -232,6 +234,240 @@
    }
  
    const bool closing_all = static_cast<int>(filtered_items.size()) == count();
+--- a/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
++++ b/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
+@@ -9,15 +9,27 @@
+ #include <memory>
+ 
+ #include "base/win/windows_version.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/frame/window_frame_util.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view_win.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/windows_caption_button.h"
+ #include "chrome/browser/win/titlebar_config.h"
++#include "chrome/common/pref_names.h"
++#include "chrome/grit/branded_strings.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/prefs/pref_service.h"
++#include "components/strings/grit/components_strings.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/menus/simple_menu_model.h"
+ #include "ui/strings/grit/ui_strings.h"
+ #include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/views/layout/flex_layout.h"
+ #include "ui/views/view_class_properties.h"
+ 
+@@ -45,6 +57,12 @@
+ BrowserCaptionButtonContainer::BrowserCaptionButtonContainer(
+     BrowserFrameViewWin* frame_view)
+     : frame_view_(frame_view),
++      wren_menu_button_(AddChildView(std::make_unique<WindowsCaptionButton>(
++          base::BindRepeating(&BrowserCaptionButtonContainer::ShowWrenMenu,
++                              base::Unretained(this)),
++          frame_view_,
++          VIEW_ID_MINIMIZE_BUTTON,
++          u"Menu"))),
+       minimize_button_(AddChildView(CreateCaptionButton(
+           base::BindRepeating(&BrowserWidget::Minimize,
+                               base::Unretained(frame_view_->browser_widget())),
+@@ -87,8 +105,87 @@
+   if (frame_view_->GetBrowserView()->AppUsesWindowControlsOverlay()) {
+     UpdateButtonToolTipsForWindowControlsOverlay();
+   }
++
++  // Wren: the menu button stands in for the toolbar's three-dot button while
++  // that one is hidden.
++  wren_menu_button_->SetIsWrenMenuButton();
++  wren_menu_button_->SetTooltipText(u"Menu");
++  wren_toolbar_menu_shown_.Init(
++      prefs::kShowMenuButton,
++      frame_view_->GetBrowserView()->browser()->GetProfile()->GetPrefs(),
++      base::BindRepeating(&BrowserCaptionButtonContainer::UpdateButtons,
++                          base::Unretained(this)));
++  wren_menu_button_->SetVisible(ShouldShowWrenMenuButton());
+ }
+ 
++bool BrowserCaptionButtonContainer::ShouldShowWrenMenuButton() const {
++  return !wren_toolbar_menu_shown_.GetValue() &&
++         frame_view_->GetBrowserView()->browser()->GetType() ==
++             BrowserWindowInterface::Type::TYPE_NORMAL;
++}
++
++void BrowserCaptionButtonContainer::ShowWrenMenu() {
++  // The few things reached for most, as in Ardia. The rest is under More.
++  wren_more_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  wren_more_model_->AddItemWithStringId(IDC_SHOW_TRANSLATE, IDS_SHOW_TRANSLATE);
++  wren_more_model_->AddItemWithStringId(IDC_CLEAR_BROWSING_DATA,
++                                        IDS_CLEAR_BROWSING_DATA);
++  wren_more_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  wren_more_model_->AddItemWithStringId(IDC_DEV_TOOLS, IDS_DEV_TOOLS);
++  wren_more_model_->AddItemWithStringId(IDC_TASK_MANAGER, IDS_TASK_MANAGER);
++  wren_more_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  wren_more_model_->AddItemWithStringId(IDC_ABOUT, IDS_ABOUT);
++
++  wren_menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  wren_menu_model_->AddItemWithStringId(IDC_NEW_TAB, IDS_NEW_TAB);
++  wren_menu_model_->AddItemWithStringId(IDC_NEW_WINDOW, IDS_NEW_WINDOW);
++  wren_menu_model_->AddItemWithStringId(IDC_NEW_INCOGNITO_WINDOW,
++                                        IDS_NEW_INCOGNITO_WINDOW);
++  wren_menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  wren_menu_model_->AddItemWithStringId(IDC_SHOW_HISTORY, IDS_HISTORY_MENU);
++  wren_menu_model_->AddItemWithStringId(IDC_SHOW_DOWNLOADS, IDS_SHOW_DOWNLOADS);
++  wren_menu_model_->AddItem(IDC_SHOW_BOOKMARK_MANAGER, u"&Bookmarks");
++  wren_menu_model_->AddItemWithStringId(IDC_MANAGE_EXTENSIONS,
++                                        IDS_EXTENSIONS_SUBMENU);
++  wren_menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  wren_menu_model_->AddItemWithStringId(IDC_FIND, IDS_FIND);
++  wren_menu_model_->AddItemWithStringId(IDC_PRINT, IDS_PRINT);
++  wren_menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  wren_menu_model_->AddItemWithStringId(IDC_SHOW_CUSTOMIZE_CHROME_SIDE_PANEL,
++                                        IDS_SHOW_CUSTOMIZE_CHROME_SIDE_PANEL);
++  wren_menu_model_->AddItemWithStringId(IDC_OPTIONS, IDS_SETTINGS);
++  wren_menu_model_->AddSubMenuWithStringId(IDC_MORE_TOOLS_MENU,
++                                           IDS_MORE_TOOLS_MENU,
++                                           wren_more_model_.get());
++  wren_menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  wren_menu_model_->AddItemWithStringId(IDC_EXIT, IDS_EXIT);
++
++  wren_menu_runner_ = std::make_unique<views::MenuRunner>(
++      wren_menu_model_.get(), views::MenuRunner::HAS_MNEMONICS);
++  wren_menu_runner_->RunMenuAt(GetWidget(), nullptr,
++                               wren_menu_button_->GetBoundsInScreen(),
++                               views::MenuAnchorPosition::kTopRight,
++                               ui::mojom::MenuSourceType::kMouse);
++}
++
++bool BrowserCaptionButtonContainer::IsCommandIdEnabled(int command_id) const {
++  return command_id == IDC_MORE_TOOLS_MENU ||
++         chrome::IsCommandEnabled(frame_view_->GetBrowserView()->browser(),
++                                  command_id);
++}
++
++void BrowserCaptionButtonContainer::ExecuteCommand(int command_id,
++                                                   int event_flags) {
++  chrome::ExecuteCommand(frame_view_->GetBrowserView()->browser(), command_id);
++}
++
++bool BrowserCaptionButtonContainer::GetAcceleratorForCommandId(
++    int command_id,
++    ui::Accelerator* accelerator) const {
++  return frame_view_->GetBrowserView()->GetAccelerator(command_id,
++                                                       accelerator);
++}
++
+ BrowserCaptionButtonContainer::~BrowserCaptionButtonContainer() = default;
+ 
+ int BrowserCaptionButtonContainer::NonClientHitTest(
+@@ -113,6 +210,11 @@
+   // buttons must return HTMAXBUTTON so that Windows can show the Snap Layouts
+   // popup when the user hovers over the maximize/restore button.
+ 
++  // Wren: the menu button is an ordinary button, not one of Windows' own.
++  if (HitTestCaptionButton(wren_menu_button_, point)) {
++    return HTCLIENT;
++  }
++
+   int hit_test_result = HTCAPTION;
+   if (HitTestCaptionButton(minimize_button_, point)) {
+     hit_test_result = HTMINBUTTON;
+@@ -143,6 +245,7 @@
+       view->SetCanProcessEventsWithinSubtree(can_process_events);
+     }
+   };
++  apply(wren_menu_button_);
+   apply(minimize_button_);
+   apply(maximize_button_);
+   apply(restore_button_);
+@@ -173,6 +276,7 @@
+ }
+ 
+ void BrowserCaptionButtonContainer::ResetWindowControls() {
++  wren_menu_button_->SetState(views::Button::STATE_NORMAL);
+   minimize_button_->SetState(views::Button::STATE_NORMAL);
+   maximize_button_->SetState(views::Button::STATE_NORMAL);
+   restore_button_->SetState(views::Button::STATE_NORMAL);
+@@ -209,6 +313,7 @@
+ }
+ 
+ void BrowserCaptionButtonContainer::UpdateButtons() {
++  wren_menu_button_->SetVisible(ShouldShowWrenMenuButton());
+   minimize_button_->SetVisible(frame_view_->GetBrowserView()->CanMinimize());
+ 
+   const bool is_maximized = frame_view_->IsMaximized();
+--- a/chrome/browser/ui/views/frame/browser_caption_button_container_win.h
++++ b/chrome/browser/ui/views/frame/browser_caption_button_container_win.h
+@@ -5,6 +5,8 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_BROWSER_CAPTION_BUTTON_CONTAINER_WIN_H_
+ #define CHROME_BROWSER_UI_VIEWS_FRAME_BROWSER_CAPTION_BUTTON_CONTAINER_WIN_H_
+ 
++#include <memory>
++
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+@@ -13,14 +15,23 @@
+ #include "ui/views/view.h"
+ #include "ui/views/widget/widget.h"
+ #include "ui/views/widget/widget_observer.h"
++#include "components/prefs/pref_member.h"
++#include "ui/menus/simple_menu_model.h"
+ 
+ class BrowserFrameViewWin;
+ class WindowsCaptionButton;
+ 
++namespace views {
++class MenuRunner;
++}
++
+ // Provides a container for Windows caption buttons that can be moved between
+ // frame and browser window as needed. When extended horizontally, becomes a
+ // grab bar for moving the window.
++// Wren: also holds the menu button, before Minimise, when the toolbar's own
++// three-dot button is hidden (the default). It opens a short menu.
+ class BrowserCaptionButtonContainer : public views::View,
++                                      public ui::SimpleMenuModel::Delegate,
+                                       public views::WidgetObserver {
+   METADATA_HEADER(BrowserCaptionButtonContainer, views::View)
+ 
+@@ -65,7 +76,18 @@
+   // hwnd which prevent tooltips being shown for the caption buttons.
+   void UpdateButtonToolTipsForWindowControlsOverlay();
+ 
++  // Wren: the menu button and its menu.
++  void ShowWrenMenu();
++  bool ShouldShowWrenMenuButton() const;
++  // ui::SimpleMenuModel::Delegate:
++  bool IsCommandIdEnabled(int command_id) const override;
++  void ExecuteCommand(int command_id, int event_flags) override;
++  bool GetAcceleratorForCommandId(int command_id,
++                                  ui::Accelerator* accelerator) const override;
++
+   const raw_ptr<BrowserFrameViewWin> frame_view_;
++  // First, so that it sits before Minimise.
++  const raw_ptr<WindowsCaptionButton> wren_menu_button_;
+   const raw_ptr<WindowsCaptionButton> minimize_button_;
+   const raw_ptr<WindowsCaptionButton> maximize_button_;
+   const raw_ptr<WindowsCaptionButton> restore_button_;
+@@ -74,6 +96,12 @@
+   base::ScopedObservation<views::Widget, views::WidgetObserver>
+       widget_observation_{this};
+ 
++  // Wren: whether the toolbar shows its own three-dot button instead.
++  BooleanPrefMember wren_toolbar_menu_shown_;
++  std::unique_ptr<ui::SimpleMenuModel> wren_menu_model_;
++  std::unique_ptr<ui::SimpleMenuModel> wren_more_model_;
++  std::unique_ptr<views::MenuRunner> wren_menu_runner_;
++
+   base::CallbackListSubscription subscription_ =
+       ui::TouchUiController::Get()->RegisterCallback(
+           base::BindRepeating(&BrowserCaptionButtonContainer::UpdateButtons,
 --- a/chrome/browser/ui/views/frame/browser_frame_view_mac.h
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.h
 @@ -110,6 +110,11 @@
@@ -452,6 +688,73 @@
  
    // Padding around the content area, set by UpdateInteriorMargin().
    gfx::Insets interior_margin_;
+--- a/chrome/browser/ui/views/frame/windows_caption_button.cc
++++ b/chrome/browser/ui/views/frame/windows_caption_button.cc
+@@ -44,6 +44,12 @@
+ 
+ WindowsCaptionButton::~WindowsCaptionButton() = default;
+ 
++void WindowsCaptionButton::SetIsWrenMenuButton() {
++  is_wren_menu_ = true;
++  // Its type is only a stand-in; it mustn't be found as that button.
++  SetID(VIEW_ID_NONE);
++}
++
+ std::unique_ptr<Windows10IconPainter>
+ WindowsCaptionButton::CreateIconPainter() {
+   if (base::win::GetVersion() >= base::win::Version::WIN11) {
+@@ -164,6 +170,9 @@
+ }
+ 
+ int WindowsCaptionButton::GetButtonDisplayOrderIndex() const {
++  if (is_wren_menu_) {
++    return 0;
++  }
+   int button_display_order = 0;
+   switch (button_type_) {
+     case VIEW_ID_MINIMIZE_BUTTON:
+@@ -225,6 +234,20 @@
+   const int stroke_width = base::ClampRound(scale);
+   flags.setStrokeWidth(stroke_width);
+ 
++  if (is_wren_menu_) {
++    // Three dots across, as wide as the other buttons' symbols.
++    flags.setAntiAlias(true);
++    flags.setStyle(cc::PaintFlags::kFill_Style);
++    const float radius = 1.1f * scale;
++    const gfx::PointF centre(symbol_rect.CenterPoint());
++    const float step = symbol_rect.width() / 2.0f - radius;
++    for (int i = -1; i <= 1; ++i) {
++      canvas->DrawCircle(gfx::PointF(centre.x() + i * step, centre.y()),
++                         radius, flags);
++    }
++    return;
++  }
++
+   switch (button_type_) {
+     case VIEW_ID_MINIMIZE_BUTTON:
+       icon_painter_->PaintMinimizeIcon(canvas, symbol_rect, flags);
+--- a/chrome/browser/ui/views/frame/windows_caption_button.h
++++ b/chrome/browser/ui/views/frame/windows_caption_button.h
+@@ -34,6 +34,10 @@
+   void OnPaintBackground(gfx::Canvas* canvas) override;
+   void PaintButtonContents(gfx::Canvas* canvas) override;
+ 
++  // Wren: makes this the menu button that sits before Minimise. It is drawn
++  // as three dots and is not one of Windows' own buttons.
++  void SetIsWrenMenuButton();
++
+  private:
+   std::unique_ptr<Windows10IconPainter> CreateIconPainter();
+ 
+@@ -57,6 +61,7 @@
+   raw_ptr<BrowserFrameViewWin> frame_view_;
+   std::unique_ptr<Windows10IconPainter> icon_painter_;
+   ViewID button_type_;
++  bool is_wren_menu_ = false;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_WINDOWS_CAPTION_BUTTON_H_
 --- a/chrome/browser/ui/views/location_bar/BUILD.gn
 +++ b/chrome/browser/ui/views/location_bar/BUILD.gn
 @@ -98,6 +98,8 @@
@@ -463,6 +766,22 @@
        "wren_site_menu_view.cc",
        "wren_site_menu_view.h",
        "omnibox_popup_file_selector.cc",
+--- a/chrome/browser/ui/views/omnibox/omnibox_placeholder_util.cc
++++ b/chrome/browser/ui/views/omnibox/omnibox_placeholder_util.cc
+@@ -86,9 +86,10 @@
+       out_placeholder_text = l10n_util::GetStringFUTF16(
+           IDS_WEBUI_OMNIBOX_PLACEHOLDER_TEXT, default_provider->short_name());
+     } else {
+-      // Otherwise, if a DSE is set, use the DSE placeholder text.
+-      out_placeholder_text = l10n_util::GetStringFUTF16(
+-          IDS_OMNIBOX_PLACEHOLDER_TEXT, default_provider->short_name());
++      // Wren: short enough for the address bar in the sidebar, where
++      // "Search <engine> or type a URL" ended in "...". The words match the
++      // setup screen's.
++      out_placeholder_text = u"Search or enter address";
+     }
+   }
+ }
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 @@ -31,7 +31,9 @@
