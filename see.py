@@ -92,8 +92,10 @@ def call(ws_url, method, params=None):
 
 
 def find(part):
+    # A new tab shows as chrome://newtab/ at first and as chrome://new-tab-page/ once reloaded.
+    parts = ("chrome://newtab", "chrome://new-tab-page") if part == "chrome://newtab" else (part,)
     for t in targets():
-        if t.get("type") == "page" and part in t.get("url", ""):
+        if t.get("type") == "page" and any(p in t.get("url", "") for p in parts):
             return t
     return None
 
@@ -226,9 +228,11 @@ def case_sidebar():
     activate("example.com")
     move_mouse(800, 500); time.sleep(2)
     shot("2-compact-hidden")
-    move_mouse(3, 400); time.sleep(1); move_mouse(2, 420); time.sleep(2.5)
-    shot("3-compact-revealed")
-    move_mouse(800, 500); time.sleep(2)
+    # The window's own edge is a few points in from its bounds, so try a few spots.
+    for n, x in enumerate((9, 12, 16, 22)):
+        move_mouse(x + 1, 400); time.sleep(0.6); move_mouse(x, 420); time.sleep(2.5)
+        shot(f"3-compact-revealed-at-{x}")
+        move_mouse(800, 500); time.sleep(2)
     shot("4-compact-hidden-again")
 
 
