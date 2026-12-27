@@ -404,6 +404,68 @@ def case_lights():
     shot("4-tabs-on-top")
 
 
+def trace_while(part, code, seconds):
+    """Records what the browser does while `code` runs in a page; returns the trace events."""
+    ws = websocket.create_connection(browser_ws(), timeout=60)
+    ws.send(json.dumps({"id": 1, "method": "Tracing.start", "params": {"transferMode": "ReportEvents", "traceConfig": {
+        "includedCategories": ["toplevel", "views", "cc", "viz", "benchmark", "ui", "gfx"], "recordMode": "recordAsMuchAsPossible"}}}))
+    while json.loads(ws.recv()).get("id") != 1:
+        pass
+    time.sleep(0.5)
+    js(part, code)
+    time.sleep(seconds)
+    ws.send(json.dumps({"id": 2, "method": "Tracing.end"}))
+    events = []
+    while True:
+        m = json.loads(ws.recv())
+        if m.get("method") == "Tracing.dataCollected":
+            events += m["params"]["value"]
+        elif m.get("method") == "Tracing.tracingComplete":
+            break
+    ws.close()
+    return events
+
+
+def frame_gaps(events):
+    """Milliseconds between the frames shown in the busiest 300 ms (the animation)."""
+    draws = sorted(e["ts"] for e in events if e.get("name") in ("Display::DrawAndSwap", "DrawAndSwap") and e.get("ph") in ("X", "B"))
+    best = []
+    for i, t in enumerate(draws):
+        run = [d for d in draws[i:] if d - t <= 300000]
+        if len(run) > len(best):
+            best = run
+    return [round((b - a) / 1000, 1) for a, b in zip(best, best[1:])]
+
+
+def smooth(saver_state):
+    """How evenly the sidebar slides away, with Energy Saver always on (3) or off (0)."""
+    prefs({**BASE, "helium.browser.layout": 2})
+    json.dump({"performance_tuning": {"battery_saver_mode": {"state": saver_state}}}, open(os.path.join(PROFILE, "Local State"), "w"))
+    start("https://example.com")
+    time.sleep(7)
+    open_tab("chrome://settings/appearance", 5)
+    results_ms = []
+    for value in (True, False, True):
+        events = trace_while("chrome://settings", f"new Promise(r => chrome.settingsPrivate.setPref('wren.sidebar.compact', {json.dumps(value)}, '', r))", 2.0)
+        gaps = frame_gaps(events)
+        if gaps:
+            results_ms.append(sorted(gaps)[len(gaps) // 2])
+        print(f"sidebar {'hides' if value else 'shows'}: {len(gaps) + 1} frames, gaps ms {gaps[:24]}", flush=True)
+    typical = sorted(results_ms)[len(results_ms) // 2] if results_ms else None
+    print(f"typical gap between frames: {typical} ms (16.7 is 60 a second, 33 is 30 a second)", flush=True)
+    return typical
+
+
+def case_smoothsaver():
+    typical = smooth(3)
+    say(typical is not None and typical < 25, "with Energy Saver on, the sidebar still slides at the screen's full rate", f"{typical} ms between frames")
+
+
+def case_smoothplain():
+    typical = smooth(0)
+    say(typical is not None and typical < 25, "with Energy Saver off, the sidebar slides at the screen's full rate", f"{typical} ms between frames")
+
+
 cases = {k[5:]: v for k, v in globals().items() if k.startswith("case_")}
 proc = None
 try:
