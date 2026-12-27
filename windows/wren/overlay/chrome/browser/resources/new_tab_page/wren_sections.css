@@ -1,0 +1,537 @@
+/* Copyright 2026 The Wren Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #scheme=relative
+ * #css_wrapper_metadata_end */
+
+/* Wren's own look: the tiles are the sidebar's pinned tiles (a soft rounded
+ * card with a hairline edge), and the chosen section is a filled pill like
+ * the chosen tab. Colours come from the theme, so every Wren theme, light or
+ * dark, carries through. */
+:host {
+  --wren-ink: var(--color-new-tab-page-primary-foreground, #e3e2e2);
+  --wren-soft-ink: var(--color-new-tab-page-secondary-foreground, #a8a8a8);
+  --wren-card: color-mix(in srgb, var(--wren-ink) 7%, transparent);
+  --wren-card-hover: color-mix(in srgb, var(--wren-ink) 12%, transparent);
+  --wren-edge: color-mix(in srgb, var(--wren-ink) 10%, transparent);
+  --wren-accent: var(--color-sys-primary, #8ab4f8);
+  --wren-radius: 12px;
+  box-sizing: border-box;
+  color: var(--wren-ink);
+  display: block;
+  font-size: 13px;
+  margin: 0 auto;
+  max-width: 1040px;
+  padding: 44px 28px 24px;
+  width: 100%;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+}
+
+svg {
+  fill: none;
+  height: 16px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+  width: 16px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--wren-accent);
+  outline-offset: 2px;
+}
+
+/* The row of sections. */
+#bar {
+  align-items: flex-start;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+#tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tab-wrap {
+  align-items: center;
+  display: inline-flex;
+  position: relative;
+}
+
+.tab {
+  border-radius: 9px;
+  color: var(--wren-soft-ink);
+  height: 32px;
+  max-width: 220px;
+  overflow: hidden;
+  padding: 0 12px;
+  text-overflow: ellipsis;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  background: var(--wren-card);
+  color: var(--wren-ink);
+}
+
+.tab[aria-selected='true'] {
+  background: var(--wren-card-hover);
+  color: var(--wren-ink);
+  font-weight: 500;
+}
+
+/* Room for the small menu button inside the chosen pill. */
+.tab-wrap:has(.more) .tab {
+  padding-inline-end: 30px;
+}
+
+.tab.plus {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+  padding: 0;
+  width: 32px;
+}
+
+.more {
+  align-items: center;
+  border-radius: 6px;
+  color: var(--wren-soft-ink);
+  display: inline-flex;
+  height: 22px;
+  inset-inline-end: 5px;
+  justify-content: center;
+  position: absolute;
+  width: 22px;
+}
+
+.more:hover,
+.more[aria-expanded='true'] {
+  background: var(--wren-card-hover);
+  color: var(--wren-ink);
+}
+
+.more svg {
+  fill: currentColor;
+  stroke: none;
+}
+
+.name-input {
+  background: var(--wren-card);
+  border: 1px solid var(--wren-accent);
+  border-radius: 9px;
+  box-sizing: border-box;
+  color: var(--wren-ink);
+  height: 32px;
+  outline: none;
+  padding: 0 11px;
+  width: 168px;
+}
+
+.name-input::placeholder {
+  color: var(--wren-soft-ink);
+}
+
+.menu {
+  background: var(--color-new-tab-page-background, #202121);
+  border: 1px solid var(--wren-edge);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+  display: flex;
+  flex-direction: column;
+  inset-block-start: 36px;
+  inset-inline-start: 0;
+  min-width: 148px;
+  padding: 4px;
+  position: absolute;
+  z-index: 2;
+}
+
+.menu button {
+  border-radius: 7px;
+  height: 30px;
+  padding: 0 10px;
+  text-align: start;
+}
+
+.menu button:hover {
+  background: var(--wren-card-hover);
+}
+
+.menu p {
+  color: var(--wren-soft-ink);
+  line-height: 1.4;
+  margin: 6px 10px 8px;
+  max-width: 200px;
+}
+
+.danger {
+  color: var(--color-sys-error, #f28b82);
+}
+
+#links {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.link {
+  align-items: center;
+  border-radius: 9px;
+  color: var(--wren-soft-ink);
+  display: inline-flex;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  text-decoration: none;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.link:hover {
+  background: var(--wren-card);
+  color: var(--wren-ink);
+}
+
+/* The tiles. */
+#body {
+  margin-top: 20px;
+}
+
+section + section {
+  margin-top: 26px;
+}
+
+h3 {
+  font: inherit;
+  margin: 0 0 10px;
+}
+
+.heading {
+  border-radius: 6px;
+  color: var(--wren-soft-ink);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: .02em;
+  padding: 2px 4px;
+}
+
+.heading:hover {
+  color: var(--wren-ink);
+}
+
+.grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+}
+
+.tile {
+  align-items: center;
+  background: var(--wren-card);
+  border: 1px solid var(--wren-edge);
+  border-radius: var(--wren-radius);
+  box-sizing: border-box;
+  color: var(--wren-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  height: 92px;
+  justify-content: center;
+  min-width: 0;
+  padding: 10px 10px 8px;
+  position: relative;
+  text-decoration: none;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.tile:hover {
+  background: var(--wren-card-hover);
+  border-color: color-mix(in srgb, var(--wren-ink) 16%, transparent);
+}
+
+.icon {
+  align-items: center;
+  display: flex;
+  height: 30px;
+  justify-content: center;
+  width: 30px;
+}
+
+.icon img {
+  border-radius: 6px;
+  height: 28px;
+  width: 28px;
+}
+
+.icon svg {
+  height: 24px;
+  width: 24px;
+}
+
+.name {
+  font-size: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder .icon,
+.add .icon {
+  color: var(--wren-soft-ink);
+}
+
+.count {
+  color: var(--wren-soft-ink);
+  font-size: 11px;
+  inset-block-start: 8px;
+  inset-inline-end: 10px;
+  position: absolute;
+}
+
+.add {
+  background: none;
+  border-style: dashed;
+  color: var(--wren-soft-ink);
+}
+
+.add:hover {
+  color: var(--wren-ink);
+}
+
+.remove {
+  align-items: center;
+  background: var(--color-new-tab-page-background, #202121);
+  border: 1px solid var(--wren-edge);
+  border-radius: 50%;
+  color: var(--wren-soft-ink);
+  display: flex;
+  height: 22px;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  justify-content: center;
+  opacity: 0;
+  position: absolute;
+  transition: opacity 120ms ease-out;
+  width: 22px;
+}
+
+.remove svg {
+  height: 12px;
+  width: 12px;
+}
+
+.tile:hover .remove,
+.remove:focus-visible {
+  opacity: 1;
+}
+
+.remove:hover {
+  color: var(--wren-ink);
+}
+
+#trail {
+  align-items: center;
+  color: var(--wren-soft-ink);
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+#trail span:last-child {
+  color: var(--wren-ink);
+}
+
+.back {
+  align-items: center;
+  border-radius: 8px;
+  display: inline-flex;
+  height: 28px;
+  justify-content: center;
+  width: 28px;
+}
+
+.back:hover {
+  background: var(--wren-card);
+  color: var(--wren-ink);
+}
+
+/* Nothing saved yet. */
+#empty {
+  margin: 9vh auto 0;
+  max-width: 420px;
+  text-align: center;
+}
+
+#empty h2,
+dialog h2 {
+  font-size: 18px;
+  font-weight: 500;
+  margin: 0 0 8px;
+}
+
+#empty p {
+  color: var(--wren-soft-ink);
+  line-height: 1.5;
+  margin: 0 0 18px;
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.primary {
+  background: var(--wren-accent);
+  border-radius: 9px;
+  color: var(--color-sys-on-primary, #10202f);
+  font-weight: 500;
+  height: 34px;
+  padding: 0 16px;
+}
+
+.quiet {
+  border-radius: 9px;
+  color: var(--wren-soft-ink);
+  height: 34px;
+  line-height: 34px;
+  padding: 0 12px;
+  text-decoration: none;
+}
+
+.quiet:hover {
+  background: var(--wren-card);
+  color: var(--wren-ink);
+}
+
+/* "Removed. Undo." */
+#toast {
+  align-items: center;
+  background: var(--color-new-tab-page-background, #202121);
+  border: 1px solid var(--wren-edge);
+  border-radius: 12px;
+  bottom: 24px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+  display: flex;
+  gap: 14px;
+  left: 50%;
+  padding: 8px 8px 8px 16px;
+  position: fixed;
+  transform: translateX(-50%);
+  z-index: 3;
+}
+
+#toast button {
+  border-radius: 8px;
+  color: var(--wren-accent);
+  font-weight: 500;
+  height: 30px;
+  padding: 0 10px;
+}
+
+#toast button:hover {
+  background: var(--wren-card);
+}
+
+/* Add a site. */
+dialog {
+  background: var(--color-new-tab-page-background, #202121);
+  border: 1px solid var(--wren-edge);
+  border-radius: 16px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, .36);
+  color: var(--wren-ink);
+  padding: 22px;
+  width: 340px;
+}
+
+dialog::backdrop {
+  background: rgba(0, 0, 0, .32);
+}
+
+dialog h2 {
+  margin-bottom: 16px;
+}
+
+label {
+  display: block;
+  margin-bottom: 12px;
+}
+
+label span {
+  color: var(--wren-soft-ink);
+  display: block;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+label i {
+  font-style: normal;
+  opacity: .8;
+}
+
+dialog input {
+  background: var(--wren-card);
+  border: 1px solid var(--wren-edge);
+  border-radius: 9px;
+  box-sizing: border-box;
+  color: var(--wren-ink);
+  height: 36px;
+  outline: none;
+  padding: 0 11px;
+  width: 100%;
+}
+
+dialog input:focus {
+  border-color: var(--wren-accent);
+}
+
+.error {
+  color: var(--color-sys-error, #f28b82);
+  line-height: 1.4;
+  margin: 0 0 12px;
+}
+
+dialog .actions {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+
+@media (max-width: 640px) {
+  :host {
+    padding: 28px 16px 20px;
+  }
+
+  .link span {
+    display: none;
+  }
+}

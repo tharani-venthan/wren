@@ -130,6 +130,8 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref("wren.tabs.stacks", true);
   registry->RegisterBooleanPref("wren.tabs.stacks_bar_locked", false);
   registry->RegisterBooleanPref("wren.sidebar.compact", false);
+  // Wren: Shift-click a link to look at it in a panel over the page.
+  registry->RegisterBooleanPref("wren.link_preview", true);
   // Wren: theme editor settings (see wren_theme.h).
   wren_theme::RegisterProfilePrefs(registry);
   // Wren: open settings in a window of their own.
