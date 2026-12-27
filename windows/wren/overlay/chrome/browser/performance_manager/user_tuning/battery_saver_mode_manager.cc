@@ -13,7 +13,6 @@
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
-#include "base/functional/callback.h"
 #include "base/message_loop/message_pump.h"
 #include "base/notreached.h"
 #include "base/power_monitor/battery_state_sampler.h"
@@ -38,7 +37,6 @@
 #include "content/public/browser/render_process_host_creation_observer.h"
 #include "content/public/browser/render_process_host_observer.h"
 #include "content/public/common/content_features.h"
-#include "ui/compositor/wren_interface_animation.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_features.h"
@@ -529,29 +527,9 @@ BatterySaverModeManager* BatterySaverModeManager::GetInstance() {
 }
 
 BatterySaverModeManager::~BatterySaverModeManager() {
-  ui::SetWrenInterfaceAnimatingCallback(base::RepeatingClosure());
   DCHECK_EQ(this, g_battery_saver_mode_manager);
   g_battery_saver_mode_manager = nullptr;
   observers_.Notify(&Observer::OnBatterySaverModeManagerDestroyed);
-}
-
-void BatterySaverModeManager::KeepInterfaceAnimationSmooth() {
-  if (!wren_throttling_lifted_) {
-    if (!IsBatterySaverActive()) {
-      return;
-    }
-    wren_throttling_lifted_ = true;
-    frame_throttling_delegate_->StopThrottlingAllFrameSinks();
-  }
-  // Pushed back on every step, so the limit returns once the motion stops.
-  wren_restore_timer_.Reset();
-}
-
-void BatterySaverModeManager::RestoreFrameThrottling() {
-  wren_throttling_lifted_ = false;
-  if (IsBatterySaverActive()) {
-    frame_throttling_delegate_->StartThrottlingAllFrameSinks();
-  }
 }
 
 void BatterySaverModeManager::AddObserver(Observer* o) {
@@ -624,16 +602,7 @@ BatterySaverModeManager::BatterySaverModeManager(
               : std::make_unique<ChildProcessTuningDelegateImpl>()),
       freezing_delegate_(freezing_delegate
                              ? std::move(freezing_delegate)
-                             : std::make_unique<FreezingDelegateImpl>()),
-      wren_restore_timer_(
-          FROM_HERE,
-          base::Milliseconds(400),
-          base::BindRepeating(&BatterySaverModeManager::RestoreFrameThrottling,
-                              base::Unretained(this))) {
-  // Wren: hear when the browser's own interface animates.
-  ui::SetWrenInterfaceAnimatingCallback(base::BindRepeating(
-      &BatterySaverModeManager::KeepInterfaceAnimationSmooth,
-      base::Unretained(this)));
+                             : std::make_unique<FreezingDelegateImpl>()) {
   DCHECK(!g_battery_saver_mode_manager);
   g_battery_saver_mode_manager = this;
 

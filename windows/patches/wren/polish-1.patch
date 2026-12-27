@@ -8,108 +8,6 @@
    for (const char* pref :
         {"wren.theme.enabled", "wren.theme.accent_from_page",
          "wren.theme.incognito.enabled", "wren.settings.own_window"}) {
---- a/chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h
-+++ b/chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h
-@@ -11,6 +11,7 @@
- #include "base/observer_list_types.h"
- #include "base/scoped_observation.h"
- #include "base/time/time.h"
-+#include "base/timer/timer.h"
- #include "components/performance_manager/public/user_tuning/prefs.h"
- #include "components/prefs/pref_change_registrar.h"
- 
-@@ -183,6 +184,12 @@
- 
-   void Start();
- 
-+  // Wren: lifts the frame-rate limit while the browser's own interface is
-+  // animating, and puts it back shortly after the last step. Web pages keep
-+  // the limit the rest of the time. Called on every step of an animation.
-+  void KeepInterfaceAnimationSmooth();
-+  void RestoreFrameThrottling();
-+
-   // Called from the installed BatterySaverProvider to signify a change in
-   // battery saver mode related state.
-   void NotifyOnBatterySaverModeChanged(bool battery_saver_mode_enabled);
-@@ -198,6 +205,10 @@
- 
-   PrefChangeRegistrar pref_change_registrar_;
-   base::ObserverList<Observer> observers_;
-+
-+  // Wren: see KeepInterfaceAnimationSmooth().
-+  bool wren_throttling_lifted_ = false;
-+  base::RetainingOneShotTimer wren_restore_timer_;
- };
- 
- }  // namespace performance_manager::user_tuning
---- a/chrome/browser/performance_manager/user_tuning/battery_saver_mode_manager.cc
-+++ b/chrome/browser/performance_manager/user_tuning/battery_saver_mode_manager.cc
-@@ -13,6 +13,7 @@
- #include "base/command_line.h"
- #include "base/feature_list.h"
- #include "base/functional/bind.h"
-+#include "base/functional/callback.h"
- #include "base/message_loop/message_pump.h"
- #include "base/notreached.h"
- #include "base/power_monitor/battery_state_sampler.h"
-@@ -37,6 +38,7 @@
- #include "content/public/browser/render_process_host_creation_observer.h"
- #include "content/public/browser/render_process_host_observer.h"
- #include "content/public/common/content_features.h"
-+#include "ui/compositor/wren_interface_animation.h"
- 
- #if BUILDFLAG(IS_CHROMEOS)
- #include "ash/constants/ash_features.h"
-@@ -527,11 +529,31 @@
- }
- 
- BatterySaverModeManager::~BatterySaverModeManager() {
-+  ui::SetWrenInterfaceAnimatingCallback(base::RepeatingClosure());
-   DCHECK_EQ(this, g_battery_saver_mode_manager);
-   g_battery_saver_mode_manager = nullptr;
-   observers_.Notify(&Observer::OnBatterySaverModeManagerDestroyed);
-+}
-+
-+void BatterySaverModeManager::KeepInterfaceAnimationSmooth() {
-+  if (!wren_throttling_lifted_) {
-+    if (!IsBatterySaverActive()) {
-+      return;
-+    }
-+    wren_throttling_lifted_ = true;
-+    frame_throttling_delegate_->StopThrottlingAllFrameSinks();
-+  }
-+  // Pushed back on every step, so the limit returns once the motion stops.
-+  wren_restore_timer_.Reset();
- }
- 
-+void BatterySaverModeManager::RestoreFrameThrottling() {
-+  wren_throttling_lifted_ = false;
-+  if (IsBatterySaverActive()) {
-+    frame_throttling_delegate_->StartThrottlingAllFrameSinks();
-+  }
-+}
-+
- void BatterySaverModeManager::AddObserver(Observer* o) {
-   observers_.AddObserver(o);
- }
-@@ -602,7 +624,16 @@
-               : std::make_unique<ChildProcessTuningDelegateImpl>()),
-       freezing_delegate_(freezing_delegate
-                              ? std::move(freezing_delegate)
--                             : std::make_unique<FreezingDelegateImpl>()) {
-+                             : std::make_unique<FreezingDelegateImpl>()),
-+      wren_restore_timer_(
-+          FROM_HERE,
-+          base::Milliseconds(400),
-+          base::BindRepeating(&BatterySaverModeManager::RestoreFrameThrottling,
-+                              base::Unretained(this))) {
-+  // Wren: hear when the browser's own interface animates.
-+  ui::SetWrenInterfaceAnimatingCallback(base::BindRepeating(
-+      &BatterySaverModeManager::KeepInterfaceAnimationSmooth,
-+      base::Unretained(this)));
-   DCHECK(!g_battery_saver_mode_manager);
-   g_battery_saver_mode_manager = this;
- 
 --- a/chrome/browser/resources/new_tab_page/app.css
 +++ b/chrome/browser/resources/new_tab_page/app.css
 @@ -48,6 +48,7 @@
@@ -1262,36 +1160,40 @@
  
  // NSWindow (PrivateAPI) overrides.
  
---- a/ui/compositor/BUILD.gn
-+++ b/ui/compositor/BUILD.gn
-@@ -19,6 +19,8 @@
-     "closure_animation_observer.h",
-     "compositor.cc",
-     "compositor.h",
-+    "wren_interface_animation.cc",
-+    "wren_interface_animation.h",
-     "compositor_animation_observer.cc",
-     "compositor_animation_observer.h",
-     "compositor_export.h",
---- a/ui/compositor/compositor.cc
-+++ b/ui/compositor/compositor.cc
-@@ -63,6 +63,7 @@
- #include "ui/compositor/layer.h"
- #include "ui/compositor/layer_animator_collection.h"
- #include "ui/compositor/overscroll/scroll_input_handler.h"
-+#include "ui/compositor/wren_interface_animation.h"
- #include "ui/display/display.h"
- #include "ui/display/display_switches.h"
- #include "ui/display/screen.h"
-@@ -812,6 +813,8 @@
-                                   args.frame_time);
-   if (!animation_observer_list_.empty()) {
-     host_->SetNeedsAnimate();
-+    // Wren: the interface is animating; see wren_interface_animation.h.
-+    NotifyWrenInterfaceAnimating();
-   } else if (animation_started_) {
-     // When |animation_started_| is true but there are no animations observers
-     // notify the compositor observers.
+--- a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc
++++ b/components/viz/service/frame_sinks/frame_sink_manager_impl.cc
+@@ -1266,10 +1266,14 @@
+       global_throttle_interval_.value_or(base::TimeDelta());
+ 
+   // Clear throttling on all children
++  // Wren: this walk starts with `frame_sink_id` itself, which may be a
++  // window's root. Roots are left out of the limit, as in UpdateThrottling().
+   RecurseChildren(frame_sink_id,
+                   [this, &default_throttle](const FrameSinkId& child_id) {
+                     if (auto* support = GetFrameSinkForId(child_id)) {
+-                      support->SetThrottleInterval(default_throttle);
++                      support->SetThrottleInterval(support->is_root()
++                                                       ? base::TimeDelta()
++                                                       : default_throttle);
+                       support->SetAllowThrottling(true);
+                     }
+                   });
+@@ -1365,7 +1369,14 @@
+       global_throttle_interval_.value_or(base::TimeDelta());
+ 
+   for (auto& [id, support] : support_map_) {
+-    support->SetThrottleInterval(gloabl_throttle);
++    // Wren: Energy Saver's frame-rate limit is for web pages. A window's own
++    // interface (its root) is still nearly all the time, so it costs nothing
++    // to leave it alone, and when it does move (a sidebar sliding away, a tab
++    // closing) thirty frames a second looks broken on a fast display.
++    // Measured on Windows with Energy Saver on: the sidebar slides at the
++    // screen's rate, and a web page that keeps moving stays at thirty.
++    support->SetThrottleInterval(support->is_root() ? base::TimeDelta()
++                                                    : gloabl_throttle);
+     support->SetAllowThrottling(true);
+   }
+ 
 --- /dev/null
 +++ b/chrome/browser/resources/new_tab_page/wren_sections.css
 @@ -0,0 +1,537 @@
@@ -3002,68 +2904,3 @@
 +                              const content::OpenURLParams& params);
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_WREN_LINK_PREVIEW_H_
---- /dev/null
-+++ b/ui/compositor/wren_interface_animation.cc
-@@ -0,0 +1,32 @@
-+// Copyright 2026 The Wren Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+#include "ui/compositor/wren_interface_animation.h"
-+
-+#include <utility>
-+
-+#include "base/no_destructor.h"
-+
-+namespace ui {
-+
-+namespace {
-+
-+base::RepeatingClosure& Callback() {
-+  static base::NoDestructor<base::RepeatingClosure> callback;
-+  return *callback;
-+}
-+
-+}  // namespace
-+
-+void SetWrenInterfaceAnimatingCallback(base::RepeatingClosure callback) {
-+  Callback() = std::move(callback);
-+}
-+
-+void NotifyWrenInterfaceAnimating() {
-+  if (Callback()) {
-+    Callback().Run();
-+  }
-+}
-+
-+}  // namespace ui
---- /dev/null
-+++ b/ui/compositor/wren_interface_animation.h
-@@ -0,0 +1,27 @@
-+// Copyright 2026 The Wren Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+#ifndef UI_COMPOSITOR_WREN_INTERFACE_ANIMATION_H_
-+#define UI_COMPOSITOR_WREN_INTERFACE_ANIMATION_H_
-+
-+#include "base/functional/callback.h"
-+#include "ui/compositor/compositor_export.h"
-+
-+namespace ui {
-+
-+// Wren: a way for the browser to hear, on each step, that its own interface
-+// is animating (a sidebar sliding, a tab closing; never a web page). Energy
-+// Saver uses it to lift its frame-rate limit for the moment, since a browser
-+// that moves at thirty frames a second on a fast display looks broken.
-+//
-+// One listener at a time; an empty callback removes it. UI thread only.
-+COMPOSITOR_EXPORT void SetWrenInterfaceAnimatingCallback(
-+    base::RepeatingClosure callback);
-+
-+// Called by ui::Compositor on each step of an animation it is running.
-+COMPOSITOR_EXPORT void NotifyWrenInterfaceAnimating();
-+
-+}  // namespace ui
-+
-+#endif  // UI_COMPOSITOR_WREN_INTERFACE_ANIMATION_H_

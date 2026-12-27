@@ -19,8 +19,6 @@ component("compositor") {
     "closure_animation_observer.h",
     "compositor.cc",
     "compositor.h",
-    "wren_interface_animation.cc",
-    "wren_interface_animation.h",
     "compositor_animation_observer.cc",
     "compositor_animation_observer.h",
     "compositor_export.h",

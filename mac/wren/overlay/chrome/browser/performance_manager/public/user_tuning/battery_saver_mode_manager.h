@@ -11,7 +11,6 @@
 #include "base/observer_list_types.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
-#include "base/timer/timer.h"
 #include "components/performance_manager/public/user_tuning/prefs.h"
 #include "components/prefs/pref_change_registrar.h"
 
@@ -184,12 +183,6 @@ class BatterySaverModeManager {
 
   void Start();
 
-  // Wren: lifts the frame-rate limit while the browser's own interface is
-  // animating, and puts it back shortly after the last step. Web pages keep
-  // the limit the rest of the time. Called on every step of an animation.
-  void KeepInterfaceAnimationSmooth();
-  void RestoreFrameThrottling();
-
   // Called from the installed BatterySaverProvider to signify a change in
   // battery saver mode related state.
   void NotifyOnBatterySaverModeChanged(bool battery_saver_mode_enabled);
@@ -205,10 +198,6 @@ class BatterySaverModeManager {
 
   PrefChangeRegistrar pref_change_registrar_;
   base::ObserverList<Observer> observers_;
-
-  // Wren: see KeepInterfaceAnimationSmooth().
-  bool wren_throttling_lifted_ = false;
-  base::RetainingOneShotTimer wren_restore_timer_;
 };
 
 }  // namespace performance_manager::user_tuning

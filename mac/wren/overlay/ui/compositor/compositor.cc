@@ -63,7 +63,6 @@
 #include "ui/compositor/layer.h"
 #include "ui/compositor/layer_animator_collection.h"
 #include "ui/compositor/overscroll/scroll_input_handler.h"
-#include "ui/compositor/wren_interface_animation.h"
 #include "ui/display/display.h"
 #include "ui/display/display_switches.h"
 #include "ui/display/screen.h"
@@ -813,8 +812,6 @@ void Compositor::BeginMainFrame(const viz::BeginFrameArgs& args) {
                                   args.frame_time);
   if (!animation_observer_list_.empty()) {
     host_->SetNeedsAnimate();
-    // Wren: the interface is animating; see wren_interface_animation.h.
-    NotifyWrenInterfaceAnimating();
   } else if (animation_started_) {
     // When |animation_started_| is true but there are no animations observers
     // notify the compositor observers.
