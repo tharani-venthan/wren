@@ -1,0 +1,22 @@
+name: Try the new build
+on: { push: { branches: [look-inside] } }
+permissions: { contents: read, actions: read }
+jobs:
+  windows:
+    strategy: { fail-fast: false, matrix: { case: [sidebar, lasttab, lasttabtop, newtab, peek, settings] } }
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Wren-windows, path: 'D:\ready', run-id: "WINDOWS_RUN", github-token: "${{ github.token }}" }
+      - run: |
+          Set-DisplayResolution -Width 1600 -Height 900 -Force -ErrorAction Continue
+          python -m pip install --quiet pillow websocket-client
+          Start-Process (Get-ChildItem D:\ready\*-setup.exe).FullName '/S' -Wait
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+          python see.py ${{ matrix.case }} "$env:LOCALAPPDATA\Wren\Wren\Application\chrome.exe" D:\shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "win-${{ matrix.case }}", path: 'D:\shots', retention-days: 3 }
