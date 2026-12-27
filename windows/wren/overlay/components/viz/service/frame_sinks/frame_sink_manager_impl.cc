@@ -1266,10 +1266,14 @@ void FrameSinkManagerImpl::UpdateThrottlingRecursively(
       global_throttle_interval_.value_or(base::TimeDelta());
 
   // Clear throttling on all children
+  // Wren: this walk starts with `frame_sink_id` itself, which may be a
+  // window's root. Roots are left out of the limit, as in UpdateThrottling().
   RecurseChildren(frame_sink_id,
                   [this, &default_throttle](const FrameSinkId& child_id) {
                     if (auto* support = GetFrameSinkForId(child_id)) {
-                      support->SetThrottleInterval(default_throttle);
+                      support->SetThrottleInterval(support->is_root()
+                                                       ? base::TimeDelta()
+                                                       : default_throttle);
                       support->SetAllowThrottling(true);
                     }
                   });
@@ -1365,7 +1369,14 @@ void FrameSinkManagerImpl::UpdateThrottling() {
       global_throttle_interval_.value_or(base::TimeDelta());
 
   for (auto& [id, support] : support_map_) {
-    support->SetThrottleInterval(gloabl_throttle);
+    // Wren: Energy Saver's frame-rate limit is for web pages. A window's own
+    // interface (its root) is still nearly all the time, so it costs nothing
+    // to leave it alone, and when it does move (a sidebar sliding away, a tab
+    // closing) thirty frames a second looks broken on a fast display.
+    // Measured on Windows with Energy Saver on: the sidebar slides at the
+    // screen's rate, and a web page that keeps moving stays at thirty.
+    support->SetThrottleInterval(support->is_root() ? base::TimeDelta()
+                                                    : gloabl_throttle);
     support->SetAllowThrottling(true);
   }
 
