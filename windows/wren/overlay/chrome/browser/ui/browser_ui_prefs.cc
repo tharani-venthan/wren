@@ -190,9 +190,11 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(prefs::kShowAvatarButton, false);
   registry->RegisterBooleanPref(prefs::kShowExtensionsButton, false);
   // Wren: on the Mac the menu bar already holds everything the three-dot
-  // menu does, so the button starts hidden there, as in Ardia. It can be
-  // brought back under Customise > Toolbar.
-#if BUILDFLAG(IS_MAC)
+  // menu does, so the button starts hidden there, as in Ardia. On Windows a
+  // menu button sits beside the window buttons instead (see
+  // BrowserCaptionButtonContainer). It can be brought back under Customise >
+  // Toolbar.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   registry->RegisterBooleanPref(prefs::kShowMenuButton, false);
 #else
   registry->RegisterBooleanPref(prefs::kShowMenuButton, true);
