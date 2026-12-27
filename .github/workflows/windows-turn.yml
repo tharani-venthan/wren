@@ -86,9 +86,9 @@ jobs:
           path: D:\ready
           compression-level: 0
           retention-days: 14
-      - if: failure() && steps.build.outputs.status == 'finished'
+      - if: failure() && (steps.build.outputs.status == 'finished' || steps.build.outcome == 'failure')
         run: windows/ci/stage.ps1 save
-      - if: failure() && steps.build.outputs.status == 'finished'
+      - if: failure() && (steps.build.outputs.status == 'finished' || steps.build.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with: { name: windows-progress, path: 'D:\save', overwrite: true, compression-level: 0, retention-days: 3 }
       - if: steps.build.outputs.status == 'finished'

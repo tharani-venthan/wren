@@ -75,6 +75,16 @@ jobs:
           path: ready
           compression-level: 0
           retention-days: 14
+      # Kept so that the next fix can carry on from here instead of from nothing.
+      - if: always() && (steps.build.outputs.status == 'finished' || steps.build.outcome == 'failure')
+        continue-on-error: true
+        timeout-minutes: 35
+        run: mac/ci/stage.sh save
+      - if: always() && (steps.build.outputs.status == 'finished' || steps.build.outcome == 'failure')
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: actions/upload-artifact@v4
+        with: { name: mac-progress, path: "${{ runner.temp }}/save", overwrite: true, compression-level: 0, retention-days: 3 }
       # A finished app is kept if a later check fails, so the build isn't lost.
       - if: failure() && steps.build.outputs.status == 'finished'
         run: mkdir -p "$RUNNER_TEMP/app" && tar -C mac/build/src/out/Default -cf - Wren.app | zstd -q -6 -T0 -o "$RUNNER_TEMP/app/Wren.app.tar.zst"
