@@ -404,6 +404,9 @@ def case_lights():
     shot("4-tabs-on-top")
 
 
+SLID = {"layouts": 0}
+
+
 def trace_while(part, code, seconds):
     """Records what the browser does while `code` runs in a page; returns the trace events."""
     ws = websocket.create_connection(browser_ws(), timeout=60)
@@ -439,6 +442,14 @@ def frame_gaps(events):
 
 def smooth(saver_state):
     """How evenly the sidebar slides away, with Energy Saver always on (3) or off (0)."""
+    if WIN:
+        # A remote Windows session has animations switched off; a person's PC has them on.
+        was = ctypes.c_int(0)
+        ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(was), 0)
+        ctypes.windll.user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 3)
+        now = ctypes.c_int(0)
+        ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(now), 0)
+        print(f"Windows animations were {'on' if was.value else 'off'}, now {'on' if now.value else 'off'}", flush=True)
     prefs({**BASE, "helium.browser.layout": 2})
     json.dump({"performance_tuning": {"battery_saver_mode": {"state": saver_state}}}, open(os.path.join(PROFILE, "Local State"), "w"))
     start("https://example.com")
@@ -461,10 +472,12 @@ def smooth(saver_state):
             intervals = collections.Counter(e.get("args", {}).get("begin_frame_args", {}).get("interval_delta_us") for e in events
                                             if e.get("name") == "ExternalBeginFrameSource::OnBeginFrame" and procs.get(e["pid"]) == "Browser")
             layouts = sum(1 for e in events if e.get("name") == "BrowserView::Layout")
+            SLID["layouts"] = max(SLID["layouts"], layouts)
             names = collections.Counter(e["name"] for e in events if procs.get(e.get("pid")) == "Browser" and ("Throttle" in e.get("name", "") or "Animation" in e.get("name", "")))
             print(f"  decisions {dict(reasons)}; interface frame gaps {ui_gaps[:16]}; interface intervals {dict(intervals)}; layouts {layouts}; {dict(names.most_common(6))}", flush=True)
     typical = sorted(results_ms)[len(results_ms) // 2] if results_ms else None
     print(f"typical gap between frames: {typical} ms (16.7 is 60 a second, 33 is 30 a second)", flush=True)
+    say(SLID["layouts"] >= 5, "the sidebar really slid (the window was laid out on each step)", f"{SLID['layouts']} layouts while hiding")
     return typical
 
 
