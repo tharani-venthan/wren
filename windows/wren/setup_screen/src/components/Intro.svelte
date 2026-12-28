@@ -226,6 +226,8 @@
     }
     .terms :global(a) {
         color: inherit;
+        font-size: inherit;
+        line-height: inherit;
     }
 
     .skip {

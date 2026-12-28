@@ -6,7 +6,7 @@ import { derived, get, readable, writable } from "svelte/store";
 import { preferences, setPref, setWrenPref } from "./browser";
 import {
     average, birds, birdValues, colours, colourStops, defaultBird,
-    defaultColour, findBird, lightness, ownValues, versions,
+    defaultColour, findBird, lightness, ownValues, versions, windowColours,
     type Mode, type PrefValue,
 } from "./themes";
 
@@ -67,27 +67,28 @@ export const stops = derived([theme, customColours, mode],
 export const preview = derived([theme, stops, angle, texture, mode],
     ([$theme, $stops, $angle, $texture, $mode]) => {
         if ($theme.kind === "look") {
-            const v = (findBird($theme.name) ?? birds[0])[$mode];
-            return { frame: v.frame, bar: v.bar, ink: v.ink,
-                     barInk: v.barInk, texture: "" };
+            return { ...windowColours(findBird($theme.name) ?? birds[0], $mode),
+                     texture: "" };
         }
         if ($stops.length) {
             const list = $stops.length === 1 ? [$stops[0], $stops[0]] : $stops;
             const dark = lightness(average($stops)) < 0.5;
             const ink = dark ? "#f6f1ec" : "#1f1a16";
+            const bar = dark ? "rgba(255, 255, 255, 0.14)"
+                : "rgba(255, 255, 255, 0.5)";
             return {
                 frame: `linear-gradient(${$angle}deg, ${list.join(", ")})`,
-                bar: dark ? "rgba(255, 255, 255, 0.14)"
-                          : "rgba(255, 255, 255, 0.5)",
-                ink, barInk: ink,
+                bar, tab: bar, ink, barInk: ink, tabInk: ink,
                 texture: $texture,
             };
         }
         return $mode === "dark"
-            ? { frame: "#1c1a18", bar: "#2f2c29", ink: "#ece7e2",
-                barInk: "#ece7e2", texture: "" }
-            : { frame: "#e7e3de", bar: "#ffffff", ink: "#26221e",
-                barInk: "#26221e", texture: "" };
+            ? { frame: "#1c1a18", bar: "#2f2c29", tab: "#2f2c29",
+                ink: "#ece7e2", barInk: "#ece7e2", tabInk: "#ece7e2",
+                texture: "" }
+            : { frame: "#e7e3de", bar: "#ffffff", tab: "#ffffff",
+                ink: "#26221e", barInk: "#26221e", tabInk: "#26221e",
+                texture: "" };
     });
 
 const wanted = (): Record<string, PrefValue> => {

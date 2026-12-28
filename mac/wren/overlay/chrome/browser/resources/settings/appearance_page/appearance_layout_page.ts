@@ -14,7 +14,7 @@ import {loadTimeData} from '../i18n_setup.js';
 
 import {getCss} from './appearance_layout_page.css.js';
 import {getHtml} from './appearance_layout_page.html.js';
-import {ANGLES, gradientValues, isDark, mix, savedStops, SWATCHES, swatchStops, swatchValues, TEXTURES, themeInUse, themeValues, WREN_THEMES} from './wren_palette.js';
+import {ANGLES, gradientValues, isDark, mix, savedStops, SWATCHES, swatchStops, swatchValues, TEXTURES, themeInUse, themeValues, windowColours, WREN_THEMES} from './wren_palette.js';
 import type {ThemeValues, WrenTheme} from './wren_palette.js';
 
 type PrefObject<T> = chrome.settingsPrivate.PrefObject<T>;
@@ -303,13 +303,9 @@ export class SettingsAppearanceLayoutPageElement extends
     const fg = this.themeColor_('wren.theme.foreground');
     const accent = this.themeColor_('wren.theme.accent');
     const mode = this.themeNumber_('wren.theme.coloring_mode');
-    const frame = mode === 1 || mode === 3 ?
-        accent :
-        (isDark(bg) ? mix(bg, '#000000', 0.25) : mix(bg, fg, 0.1));
-    const bar = mode === 2 ? accent :
-        mode === 3         ? mix(accent, isDark(accent) ? '#ffffff' : '#000000', 0.12) :
-                             bg;
-    return `--frame:${frame};--bar:${bar};--ink:${
+    const {frame, tab, bar} = windowColours(
+        bg, fg, accent, mode, this.themeNumber_('wren.theme.contrast'));
+    return `--frame:${frame};--bar:${bar};--tab:${tab};--ink:${
         isDark(frame) ? '#f4f1ee' : '#221d19'};--page:${page}`;
   }
 

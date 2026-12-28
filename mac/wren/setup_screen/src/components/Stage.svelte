@@ -43,6 +43,8 @@
     const bar = $derived(tinted
         ? ($isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(255, 255, 255, 0.5)")
         : $preview.bar);
+    const tab = $derived(tinted ? bar : $preview.tab);
+    const tabInk = $derived(tinted ? ink : $preview.tabInk);
 
     const content = $derived.by(() => {
         switch ($currentPage) {
@@ -85,6 +87,8 @@
         style:--ink={ink}
         style:--bar={bar}
         style:--bar-ink={barInk}
+        style:--tab={tab}
+        style:--tab-ink={tabInk}
         style:--rows={rows}
         style:--pins={Math.min(tiles.length, 6)}
         style:--grow={grow}
@@ -356,7 +360,7 @@
         align-items: center;
         justify-content: center;
         border-radius: var(--radius);
-        background-color: var(--bar);
+        background-color: var(--tab);
         animation: pop 0.3s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .pins img { width: 2.1cqw; height: 2.1cqw; }
@@ -376,8 +380,8 @@
         overflow: hidden;
     }
     .tab.active {
-        color: var(--bar-ink);
-        background-color: var(--bar);
+        color: var(--tab-ink);
+        background-color: var(--tab);
         box-shadow: 0 0.1cqw 0.3cqw rgba(0, 0, 0, 0.12);
     }
     .tab b {

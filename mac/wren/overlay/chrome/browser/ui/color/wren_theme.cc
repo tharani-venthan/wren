@@ -17,6 +17,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_service.h"
@@ -104,11 +105,13 @@ class WrenThemeSupplier : public ui::ColorProviderKey::ThemeInitializerSupplier 
     const bool accent_on_toolbar =
         spec_.coloring_mode == 2 || spec_.coloring_mode == 3;
 
-    // Where the accent goes, as in Vivaldi:
-    //   1 tab bar:     the tab bar is the accent; the active tab joins the
-    //                  toolbar.
-    //   2 address bar: only the toolbar row is the accent; tabs stay neutral.
-    //   3 unified:     both, with the active tab a step lighter.
+    // Where the accent goes:
+    //   1 tab bar:     the window is the accent.
+    //   2 address bar: only the address bar is the accent.
+    //   3 unified:     both.
+    // The active tab, and the address bar unless it is the accent, are a step
+    // lighter than the window in every theme. The previews in setup
+    // (lib/themes.ts) and Settings (wren_palette.ts) use the same sums.
     // The window behind the tabs is otherwise a step darker than the panels,
     // like Vivaldi's window background.
     // Light palettes darken toward their own text colour, which keeps warm
@@ -119,15 +122,15 @@ class WrenThemeSupplier : public ui::ColorProviderKey::ThemeInitializerSupplier 
             : color_utils::AlphaBlend(spec_.foreground, bg, 0.07f + 0.10f * k);
     const SkColor frame = accent_on_tabs ? accent : window;
     const SkColor toolbar = accent_on_toolbar ? accent : bg;
-    SkColor active_tab = bg;
-    if (spec_.coloring_mode == 2) {
-      active_tab = Raise(frame, 0.10f + 0.08f * k);
-    } else if (spec_.coloring_mode == 3) {
-      active_tab = Raise(accent, 0.12f);
-    } else if (spec_.coloring_mode == 1) {
-      active_tab = toolbar;
+    const bool dark = color_utils::IsDark(bg);
+    SkColor active_tab = dark ? Raise(frame, 0.10f + 0.08f * k) : bg;
+    SkColor field = dark || accent_on_toolbar
+                        ? Raise(toolbar, 0.06f + 0.10f * k)
+                        : bg;
+    if (spec_.coloring_mode == 3) {
+      active_tab = field = color_utils::AlphaBlend(
+          SK_ColorWHITE, accent, color_utils::IsDark(accent) ? 0.14f : 0.5f);
     }
-    const SkColor field = Raise(toolbar, 0.06f + 0.10f * k);
     const SkColor on_frame = ReadableOn(frame, spec_.foreground);
     const SkColor on_toolbar = ReadableOn(toolbar, spec_.foreground);
     const SkColor on_active_tab = ReadableOn(active_tab, spec_.foreground);
@@ -141,6 +144,12 @@ class WrenThemeSupplier : public ui::ColorProviderKey::ThemeInitializerSupplier 
     mixer[kColorToolbarText] = {on_toolbar};
     mixer[kColorToolbarButtonIcon] = {on_toolbar};
     mixer[kColorToolbarButtonIconHovered] = {on_toolbar};
+
+#if BUILDFLAG(IS_WIN)
+    // With tabs in the sidebar the window buttons sit on the window, but
+    // Chromium picks their colour for the toolbar.
+    mixer[kColorCaptionButtonOnToolbar] = {on_frame};
+#endif
 
     mixer[kColorTabBackgroundActiveFrameActive] = {active_tab};
     mixer[kColorTabBackgroundActiveFrameInactive] = {active_tab};

@@ -63,7 +63,7 @@ export const WREN_THEMES: WrenTheme[] = [
   },
   {
     name: 'Dusk',
-    coloringMode: 0,
+    coloringMode: 1,
     fromPage: false,
     light: version('#fbf1ea', '#3a2418', '#b5532a', '#efd3c2', 1),
     dark: version('#201a15', '#f3ebe2', '#d39a63', '#15110e', 4),

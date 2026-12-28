@@ -10,6 +10,7 @@
         textures, theme,
     } from "../lib/look";
     import { startFineTune } from "../lib/deeplink";
+    import { windowColours } from "../lib/themes";
 
     let fineTune = $state(untrack(() => startFineTune));
 
@@ -40,7 +41,7 @@
 <div class="picker">
     <div class="themes" role="radiogroup" aria-label="Theme">
         {#each birds as bird}
-            {@const v = bird[$mode]}
+            {@const v = { ...bird[$mode], ...windowColours(bird, $mode) }}
             <button
                 class="choice theme"
                 class:selected={isBird(bird.name)}
@@ -51,7 +52,7 @@
                 <span class="sample" style:background={v.frame}>
                     <i class="bar" style:background={v.bar}></i>
                     <i class="dot" style:background={v.highlight}></i>
-                    <i class="page" style:background={v.page}></i>
+                    <i class="page" style:background={v.background}></i>
                 </span>
                 {bird.name}
             </button>

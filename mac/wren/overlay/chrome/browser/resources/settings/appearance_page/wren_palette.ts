@@ -51,7 +51,7 @@ export const WREN_THEMES: WrenTheme[] = [
   },
   {
     name: 'Dusk',
-    coloringMode: 0,
+    coloringMode: 1,
     fromPage: false,
     light: version('#fbf1ea', '#3a2418', '#b5532a', '#efd3c2', 1),
     dark: version('#201a15', '#f3ebe2', '#d39a63', '#15110e', 4),
@@ -164,6 +164,29 @@ export function average(hexes: string[]): string {
 export function isDark(hex: string): boolean {
   const [r, g, b] = toRgb(hex);
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
+}
+
+// The colours of a window wearing a theme, for the preview: the same sums as
+// the browser's own (chrome/browser/ui/color/wren_theme.cc).
+export function windowColours(
+    background: string, foreground: string, accent: string, mode: number,
+    contrast: number): {frame: string, tab: string, bar: string} {
+  const k = contrast / 10;
+  const dark = isDark(background);
+  const raise = (hex: string, amount: number) =>
+      mix(hex, isDark(hex) ? '#ffffff' : '#000000', amount);
+  if (mode === 3) {
+    const lifted = mix(accent, '#ffffff', isDark(accent) ? 0.14 : 0.5);
+    return {frame: accent, tab: lifted, bar: lifted};
+  }
+  const frame = mode === 1 ? accent :
+      dark                 ? mix(background, '#000000', 0.12 + 0.25 * k) :
+                             mix(background, foreground, 0.07 + 0.1 * k);
+  const tab = dark ? raise(frame, 0.1 + 0.08 * k) : background;
+  const bar = mode === 2 ? raise(accent, 0.06 + 0.1 * k) :
+      dark               ? raise(background, 0.06 + 0.1 * k) :
+                           background;
+  return {frame, tab, bar};
 }
 
 function luminance(hex: string): number {

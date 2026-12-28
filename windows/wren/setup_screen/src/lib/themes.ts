@@ -10,14 +10,6 @@ export type Mode = "light" | "dark";
 export type PrefValue = string | number | boolean;
 
 export type Variant = {
-    // The little preview window: its frame, its address bar and active tab,
-    // text on the frame, and text on the bar.
-    frame: string;
-    bar: string;
-    ink: string;
-    barInk: string;
-    // What the page area looks like in the preview tile.
-    page: string;
     // What the browser gets (wren.theme.*).
     background: string;
     foreground: string;
@@ -41,61 +33,41 @@ export const birds: Bird[] = [
     {
         name: "Eurasian", blurb: "Warm paper and bark",
         coloringMode: 0, fromPage: false,
-        light: { frame: "#e9dfd2", bar: "#faf6f0", ink: "#2e2418",
-                 barInk: "#2e2418", page: "#faf6f0",
-                 background: "#faf6f0", foreground: "#2e2418",
+        light: { background: "#faf6f0", foreground: "#2e2418",
                  highlight: "#9a5b2e", accent: "#e9dfd2", contrast: 1 },
-        dark: { frame: "#3b2e23", bar: "#544335", ink: "#f1e7da",
-                barInk: "#f1e7da", page: "#2a211a",
-                background: "#2a211a", foreground: "#f1e7da",
+        dark: { background: "#2a211a", foreground: "#f1e7da",
                 highlight: "#e0a871", accent: "#3b2e23", contrast: 4 },
     },
     {
         name: "Cactus", blurb: "Desert sand and clay",
         coloringMode: 1, fromPage: false,
-        light: { frame: "#6b5640", bar: "#e3d4bc", ink: "#f7f0e4",
-                 barInk: "#2a241c", page: "#f7f0e4",
-                 background: "#f7f0e4", foreground: "#2a241c",
+        light: { background: "#f7f0e4", foreground: "#2a241c",
                  highlight: "#b4532a", accent: "#6b5640", contrast: 2 },
-        dark: { frame: "#2c2a1e", bar: "#4d4833", ink: "#f3ecd9",
-                barInk: "#f3ecd9", page: "#201f17",
-                background: "#201f17", foreground: "#f3ecd9",
+        dark: { background: "#201f17", foreground: "#f3ecd9",
                 highlight: "#df8e55", accent: "#2c2a1e", contrast: 4 },
     },
     {
         name: "Dusk", blurb: "The sky after sunset",
-        coloringMode: 0, fromPage: false,
-        light: { frame: "#efd3c2", bar: "#fbf1ea", ink: "#3a2418",
-                 barInk: "#3a2418", page: "#fbf1ea",
-                 background: "#fbf1ea", foreground: "#3a2418",
+        coloringMode: 1, fromPage: false,
+        light: { background: "#fbf1ea", foreground: "#3a2418",
                  highlight: "#b5532a", accent: "#efd3c2", contrast: 1 },
-        dark: { frame: "#15110e", bar: "#3a2e24", ink: "#f3ebe2",
-                barInk: "#f3ebe2", page: "#201a15",
-                background: "#201a15", foreground: "#f3ebe2",
+        dark: { background: "#201a15", foreground: "#f3ebe2",
                 highlight: "#d39a63", accent: "#15110e", contrast: 4 },
     },
     {
         name: "Fairy", blurb: "Fairy-wren blue",
         coloringMode: 2, fromPage: false,
-        light: { frame: "#dde7fa", bar: "#1d5fd6", ink: "#14264a",
-                 barInk: "#ffffff", page: "#f4f7ff",
-                 background: "#f4f7ff", foreground: "#14264a",
+        light: { background: "#f4f7ff", foreground: "#14264a",
                  highlight: "#1d5fd6", accent: "#1d5fd6", contrast: 2 },
-        dark: { frame: "#0d121c", bar: "#1d5fd6", ink: "#eaf1ff",
-                barInk: "#ffffff", page: "#151c2a",
-                background: "#151c2a", foreground: "#eaf1ff",
+        dark: { background: "#151c2a", foreground: "#eaf1ff",
                 highlight: "#7db8ff", accent: "#1d5fd6", contrast: 4 },
     },
     {
         name: "Dark-Side", blurb: "Charcoal with a red bar",
         coloringMode: 2, fromPage: true,
-        light: { frame: "#e4e4e4", bar: "#c91616", ink: "#161616",
-                 barInk: "#ffffff", page: "#f5f5f5",
-                 background: "#f5f5f5", foreground: "#161616",
+        light: { background: "#f5f5f5", foreground: "#161616",
                  highlight: "#006ed7", accent: "#c91616", contrast: 2 },
-        dark: { frame: "#161616", bar: "#c91616", ink: "#ffffff",
-                barInk: "#ffffff", page: "#242424",
-                background: "#242424", foreground: "#ffffff",
+        dark: { background: "#242424", foreground: "#ffffff",
                 highlight: "#006ed7", accent: "#c91616", contrast: 4 },
     },
 ];
@@ -188,18 +160,41 @@ const luminance = (hex: string) => {
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
+const contrastOf = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+};
 // `colour`, moved toward black or white until text in it reads on `page`.
 export const readableOn = (colour: string, page: string) => {
     const toward = lightness(page) < 0.5 ? "#ffffff" : "#000000";
     for (let amount = 0; amount < 1; amount += 0.05) {
         const candidate = mix(colour, toward, amount);
-        const [hi, lo] = [luminance(candidate), luminance(page)]
-            .sort((a, b) => b - a);
-        if ((hi + 0.05) / (lo + 0.05) >= 4.6) {
+        if (contrastOf(candidate, page) >= 4.6) {
             return candidate;
         }
     }
     return toward;
+};
+
+// The colours of a window wearing a Wren theme, for the previews: the same
+// sums as the browser's own (chrome/browser/ui/color/wren_theme.cc).
+export const windowColours = (bird: Bird, mode: Mode) => {
+    const { background, foreground, accent, contrast } = bird[mode];
+    const k = contrast / 10;
+    const dark = lightness(background) < 0.5;
+    const raise = (hex: string, amount: number) =>
+        mix(hex, lightness(hex) < 0.5 ? "#ffffff" : "#000000", amount);
+    const text = (hex: string) =>
+        contrastOf(foreground, hex) >= 4.5 ? foreground
+            : lightness(hex) < 0.5 ? "#ffffff" : "#000000";
+    const frame = bird.coloringMode === 1 ? accent
+        : dark ? mix(background, "#000000", 0.12 + 0.25 * k)
+            : mix(background, foreground, 0.07 + 0.1 * k);
+    const tab = dark ? raise(frame, 0.1 + 0.08 * k) : background;
+    const bar = bird.coloringMode === 2 ? raise(accent, 0.06 + 0.1 * k)
+        : dark ? raise(background, 0.06 + 0.1 * k) : background;
+    return { frame, tab, bar,
+             ink: text(frame), tabInk: text(tab), barInk: text(bar) };
 };
 
 // A plain colour becomes a soft two-stop blend made for light or dark.
