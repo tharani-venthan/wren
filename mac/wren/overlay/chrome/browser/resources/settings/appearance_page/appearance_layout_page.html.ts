@@ -69,6 +69,11 @@ export function getHtml(this: SettingsAppearanceLayoutPageElement) {
       label="Open settings in their own window">
   </settings-toggle-button>
   <settings-toggle-button class="hr"
+      pref-key="wren.new_tab.quick_bar"
+      label="Open a quick bar for new tabs"
+      sub-label="New tab shows a search bar over the page you're on, instead of the new tab page. Return opens what you pick in a new tab.">
+  </settings-toggle-button>
+  <settings-toggle-button class="hr"
       pref-key="wren.link_preview"
       label="Preview links with Shift-click"
       sub-label="Opens the link in a panel over the page. Esc closes it.">

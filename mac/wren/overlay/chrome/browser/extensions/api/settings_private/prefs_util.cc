@@ -235,6 +235,7 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
   (*s_allowlist)["wren.tabs.stacks"] = settings_api::PrefType::kBoolean;
   (*s_allowlist)["wren.sidebar.compact"] = settings_api::PrefType::kBoolean;
   (*s_allowlist)["wren.link_preview"] = settings_api::PrefType::kBoolean;
+  (*s_allowlist)["wren.new_tab.quick_bar"] = settings_api::PrefType::kBoolean;
   for (const char* pref :
        {"wren.theme.enabled", "wren.theme.accent_from_page",
         "wren.theme.incognito.enabled", "wren.settings.own_window"}) {

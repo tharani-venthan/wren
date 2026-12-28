@@ -28,7 +28,7 @@
 <style>
     .engine {
         width: 100%;
-        min-height: 48px;
+        min-height: 44px;
         padding: 0 12px;
         gap: 11px;
         justify-content: flex-start;

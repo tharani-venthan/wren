@@ -2,13 +2,15 @@
 // and for pictures. Nothing here runs unless the address asks for it.
 //   ?step=3&from=Vivaldi&theme=Dusk&mode=dark&layout=top
 //   ?step=3&theme=own&colour=Blue&finetune=1
-//   ?step=4&pins=gmail,slack     ?step=5&engine=Google     ?step=2&more=connections
+//   ?step=4&pins=gmail,slack     ?step=5&engine=Google&newtab=quick
+//   ?step=2&more=connections
 import { get } from "svelte/store";
 import { apps, pickedApps } from "./apps";
 import { searchEngines, setDefaultEngine } from "./browser";
 import { pickSource, sources } from "./bring";
 import {
-    pickAngle, pickAppearance, pickLayout, pickOwn, pickTexture, pickTheme,
+    pickAngle, pickAppearance, pickLayout, pickOwn, pickQuickBar, pickTexture,
+    pickTheme,
 } from "./look";
 import {
     flow, goToPage, moreOpen, type MoreSection,
@@ -73,6 +75,9 @@ export const applyDeepLink = () => {
         if (found) {
             setDefaultEngine(found.id);
         }
+    }
+    if (params.has("newtab")) {
+        pickQuickBar(params.get("newtab") === "quick");
     }
     const more = params.get("more");
     if (more !== null) {

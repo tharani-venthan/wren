@@ -95,6 +95,7 @@
 #include "chrome/browser/ui/views/global_media_controls/media_toolbar_button_view.h"
 #include "chrome/browser/ui/views/intent_picker_bubble_view.h"
 #include "chrome/browser/ui/views/location_bar/webui_location_bar.h"
+#include "chrome/browser/ui/views/location_bar/wren_quick_bar.h"
 #include "chrome/browser/ui/views/page_action/page_action_container_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view_interface.h"
@@ -1988,6 +1989,9 @@ void ToolbarView::OnThemeChanged() {
 }
 
 void ToolbarView::NewTabButtonPressed(const ui::Event& event) {
+  if (MaybeShowWrenQuickBar(browser_)) {
+    return;
+  }
   chrome::NewTab(browser_, NewTabTypes::kNewTabButton);
 }
 

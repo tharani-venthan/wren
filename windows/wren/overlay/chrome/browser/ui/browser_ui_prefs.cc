@@ -132,6 +132,8 @@ void RegisterBrowserUserPrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref("wren.sidebar.compact", false);
   // Wren: Shift-click a link to look at it in a panel over the page.
   registry->RegisterBooleanPref("wren.link_preview", true);
+  // Wren: "New tab" opens a search bar over the page (wren_quick_bar.h).
+  registry->RegisterBooleanPref("wren.new_tab.quick_bar", false);
   // Wren: theme editor settings (see wren_theme.h).
   wren_theme::RegisterProfilePrefs(registry);
   // Wren: open settings in a window of their own.

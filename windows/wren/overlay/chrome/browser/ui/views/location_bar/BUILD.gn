@@ -100,6 +100,8 @@ source_set("impl") {
       "omnibox_chip_button.cc",
       "wren_link_preview.cc",
       "wren_link_preview.h",
+      "wren_quick_bar.cc",
+      "wren_quick_bar.h",
       "wren_site_menu_view.cc",
       "wren_site_menu_view.h",
       "omnibox_popup_file_selector.cc",

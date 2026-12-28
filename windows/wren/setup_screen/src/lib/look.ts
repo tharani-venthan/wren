@@ -194,6 +194,12 @@ export const pickLayout = (value: number) => {
     layout.set(value);
     setPref("browser.layout" as any, value as any).catch(console.error);
 };
+// What a new tab opens: the new tab page, or a search bar over the page.
+export const quickBar = writable(false);
+export const pickQuickBar = (on: boolean) => {
+    quickBar.set(on);
+    setWrenPref("wren.new_tab.quick_bar", on).catch(console.error);
+};
 export const pickCorners = async (rounded: boolean) => {
     corners.set(rounded);
     await setPref("browser.rounded_frame" as any, rounded as any)
@@ -256,6 +262,9 @@ preferences.subscribe(prefs => {
     }
     if (typeof saved["browser.layout"] === "number") {
         layout.set(saved["browser.layout"] === 0 ? 0 : 2);
+    }
+    if (typeof saved["wren.new_tab.quick_bar"] === "boolean") {
+        quickBar.set(saved["wren.new_tab.quick_bar"]);
     }
     if (typeof saved["browser.rounded_frame"] === "boolean") {
         corners.set(saved["browser.rounded_frame"]);

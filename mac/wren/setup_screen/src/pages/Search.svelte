@@ -1,12 +1,14 @@
 <script lang="ts">
-    // Wren: "Choose your search": where the address bar searches, a search
-    // engine or an AI assistant.
+    // Wren: "Choose your search": what a new tab opens, and where what you
+    // type goes: a search engine or an AI assistant.
     import PageHeader from "../components/PageHeader.svelte";
     import SearchEngineItem from "../components/SearchEngineItem.svelte";
     import { s } from "../lib/strings";
     import { addEngine, getKeyword, searchEngines } from "../lib/browser";
     import { searchEngineIcons } from "../lib/nonfree-icons";
+    import { pickQuickBar, quickBar } from "../lib/look";
     import { currentPage } from "../lib/onboarding-flow";
+    import { platform } from "../lib/platform";
     import { searchEngineConfig } from "../lib/search-engine-config";
 
     const visible = $derived($currentPage === "Search");
@@ -33,6 +35,12 @@
     const description = $derived(chosen && (about[getKeyword(chosen)]
         ?? `Everything you search for goes to ${chosen.name}.`));
 
+    const places = [
+        { quick: false, name: "New tab page", desc: "With bookmarks" },
+        { quick: true, name: "Quick bar", desc: "Over your page" },
+    ];
+    const key = platform.is.macos ? "Command-T" : "Ctrl-T";
+
     let open = $state(false);
     let name = $state("");
     let address = $state("");
@@ -52,10 +60,32 @@
     <div class="scrollable-page">
         <PageHeader
             title="Choose your search"
-            subtitle="What you type in the address bar goes here. You can change it any time."
+            subtitle="Where you type, and where it takes you."
         />
         <div class="page-content">
-            {#each groups as group}
+            <div>
+                <div class="section-title">A new tab opens <small>The + button or {key}</small></div>
+                <div class="engines" role="radiogroup" aria-label="A new tab opens">
+                    {#each places as item}
+                        <button
+                            class="choice place"
+                            class:selected={$quickBar === item.quick}
+                            role="radio"
+                            aria-checked={$quickBar === item.quick}
+                            onclick={() => pickQuickBar(item.quick)}
+                        >
+                            <span class="diagram" class:quick={item.quick}
+                                aria-hidden="true"><i></i><i></i><i></i></span>
+                            <span class="words">
+                                <b>{item.name}</b>
+                                <span>{item.desc}</span>
+                            </span>
+                        </button>
+                    {/each}
+                </div>
+            </div>
+
+            {#each groups as group, i}
                 <div role="radiogroup" aria-label={group.title}>
                     <div class="section-title">{group.title}</div>
                     <div class="engines">
@@ -67,6 +97,11 @@
                                 isDefault={e.default}
                             />
                         {/each}
+                        {#if i === groups.length - 1 && !open}
+                            <button class="choice add" onclick={() => (open = true)}>
+                                <span aria-hidden="true">+</span>Add your own
+                            </button>
+                        {/if}
                     </div>
                 </div>
             {/each}
@@ -96,10 +131,6 @@
                             onclick={() => { open = false; problem = null; }}>Cancel</button>
                     </div>
                 </form>
-            {:else}
-                <div class="pills">
-                    <button class="pill" onclick={() => (open = true)}>Add your own…</button>
-                </div>
             {/if}
         </div>
     </div>
@@ -110,6 +141,84 @@
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
+    }
+    .place {
+        gap: 11px;
+        padding: 10px 12px;
+        justify-content: flex-start;
+        text-align: left;
+    }
+    .words {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+    }
+    .words b { font-size: 14px; font-weight: 550; }
+    .words span {
+        font-size: 12.5px;
+        line-height: 16px;
+        color: var(--secondary);
+    }
+    /* A tiny page: a search box over three bookmarks, or a bar with the page
+       still behind it. */
+    .diagram {
+        position: relative;
+        flex: none;
+        width: 34px;
+        height: 26px;
+        border-radius: 5px;
+        box-shadow: inset 0 0 0 1.5px var(--tertiary);
+    }
+    .diagram i {
+        position: absolute;
+        top: 15px;
+        left: 8px;
+        width: 4px;
+        height: 4px;
+        border-radius: 1.5px;
+        background: var(--tertiary);
+    }
+    .diagram i:nth-child(1) {
+        top: 7px;
+        width: 18px;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--helium-blue);
+    }
+    .diagram i:nth-child(2) { left: 11px; }
+    .diagram i:nth-child(3) { left: 19px; }
+    .diagram.quick i:nth-child(1) {
+        top: 6px;
+        left: 6px;
+        width: 22px;
+        height: 7px;
+        border-radius: 3px;
+    }
+    .diagram.quick i:nth-child(n + 2) {
+        left: 6px;
+        width: 22px;
+        height: 2px;
+        top: 16px;
+        opacity: 0.6;
+    }
+    .diagram.quick i:nth-child(3) { top: 20px; width: 14px; }
+
+    .add {
+        min-height: 44px;
+        padding: 0 12px;
+        gap: 11px;
+        justify-content: flex-start;
+        font-size: 14px;
+        color: var(--secondary);
+        background: none;
+    }
+    .add span {
+        width: 24px;
+        font-size: 20px;
+        font-weight: 350;
+        line-height: 24px;
+        text-align: center;
     }
     .hint.problem { color: var(--helium-blue); }
     form {

@@ -6,7 +6,9 @@
     import {
         comingFrom, currentPage, launching, moreOpen,
     } from "../lib/onboarding-flow";
-    import { corners, isDark, layout, preview, siteTint } from "../lib/look";
+    import {
+        corners, isDark, layout, preview, quickBar, siteTint,
+    } from "../lib/look";
     import { getKeyword, searchEngines } from "../lib/browser";
     import { apps, pickedApps } from "../lib/apps";
     import { phase } from "../lib/bring";
@@ -45,7 +47,8 @@
     const content = $derived.by(() => {
         switch ($currentPage) {
             case "Bring": return $comingFrom ? "import" : "site";
-            case "Search": return "search";
+            // The quick bar opens over the page, so the page stays.
+            case "Search": return $quickBar ? "site" : "search";
             case "Ready": return "ready";
             default: return "site";
         }
@@ -116,6 +119,21 @@
         {/each}
 
         <div class="page">
+            {#if $currentPage === "Search" && $quickBar}
+                <div class="quick">
+                    <div class="ask">
+                        {#key engine?.id}
+                            {#if engineIcon}<img src={engineIcon} alt="" />{/if}
+                        {/key}
+                        <span>{engine ? `Search ${engine.name}` : "Search"}</span>
+                    </div>
+                    {#each tabs.slice(0, 3) as tab, i}
+                        <div class="found" class:first={i === 0}>
+                            <b style:background={tab.colour}></b><i></i>
+                        </div>
+                    {/each}
+                </div>
+            {/if}
             {#key content}
                 <div class="content {content}">
                     {#if content === "site"}
@@ -457,6 +475,71 @@
         opacity: 0.09;
     }
 
+    /* The quick bar: the page dims a little and stays where it is. */
+    .quick {
+        position: absolute;
+        z-index: 1;
+        top: 15%;
+        left: 50%;
+        width: 66%;
+        padding: 0 0.9cqw 0.9cqw;
+        border-radius: 2cqw;
+        background: #fffdfb;
+        box-shadow:
+            0 0 0 0.12cqw rgba(60, 40, 25, 0.12),
+            0 2cqw 5cqw -1cqw rgba(40, 20, 8, 0.45);
+        transform: translateX(-50%);
+        animation: drop 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .dark .quick {
+        background: #2f2b27;
+        box-shadow:
+            0 0 0 0.12cqw rgba(255, 240, 225, 0.12),
+            0 2cqw 5cqw -1cqw rgba(0, 0, 0, 0.8);
+    }
+    .sharp .quick, .sharp .found { border-radius: 0.3cqw; }
+    @keyframes drop {
+        from { opacity: 0; transform: translate(-50%, -1.2cqw); }
+    }
+    .ask {
+        display: flex;
+        align-items: center;
+        gap: 1.4cqw;
+        height: 6.4cqw;
+        padding: 0 1.2cqw;
+        font-size: 2.1cqw;
+    }
+    .ask img {
+        width: 2.8cqw;
+        height: 2.8cqw;
+        border-radius: 22%;
+        animation: pop 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .ask span { opacity: 0.6; }
+    .found {
+        display: flex;
+        align-items: center;
+        gap: 1.5cqw;
+        height: 4.6cqw;
+        padding: 0 1.4cqw;
+        border-radius: 1.3cqw;
+    }
+    .found.first { background: rgba(221, 106, 34, 0.16); }
+    .found b {
+        flex: none;
+        width: 1.9cqw;
+        height: 1.9cqw;
+        border-radius: 28%;
+    }
+    .found i {
+        width: 46%;
+        height: 1.1cqw;
+        border-radius: 1cqw;
+        background: currentColor;
+        opacity: 0.28;
+    }
+    .found:last-child i { width: 34%; }
+
     .search, .ready, .import {
         align-items: center;
         justify-content: center;
@@ -539,7 +622,7 @@
 
     @media (prefers-reduced-motion: reduce) {
         .stage, .frame, .content, .engine img, .pins i, .trail i,
-        .transfer img, .any { animation: none !important; }
+        .transfer img, .any, .quick, .ask img { animation: none !important; }
         .stage, .window { transition: none; }
         .window { --move: 0s; }
     }

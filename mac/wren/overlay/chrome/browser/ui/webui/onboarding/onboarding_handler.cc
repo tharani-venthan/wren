@@ -74,11 +74,13 @@ base::DictValue OnboardingMessageHandler::GetPreferencesDict() {
                value.Clone());
   }
 
-  // Wren: the theme in use, so setup starts from it when it is opened again.
+  // Wren: the choices in use, so setup starts from them when it is opened
+  // again.
   for (const char* key :
        {"wren.theme.enabled", "wren.theme.background", "wren.theme.accent",
         "wren.theme.gradient", "wren.theme.gradient_angle",
-        "wren.theme.texture", "browser.theme.color_scheme2"}) {
+        "wren.theme.texture", "wren.new_tab.quick_bar",
+        "browser.theme.color_scheme2"}) {
     if (const auto* pref = pref_service_->FindPreference(key)) {
       output.Set(key, pref->GetValue()->Clone());
     }
@@ -326,10 +328,11 @@ void OnboardingMessageHandler::HandleSetPreference(
   }
 
   std::string pref_name = prefs::kHeliumPrefPrefix + args[1].GetString();
-  // Wren: the setup page also chooses a theme (kept under "wren.theme.") and
-  // light or dark.
+  // Wren: the setup page also chooses a theme (kept under "wren.theme."),
+  // light or dark, and what a new tab opens.
   if (base::StartsWith(args[1].GetString(), "wren.theme.",
                        base::CompareCase::SENSITIVE) ||
+      args[1].GetString() == "wren.new_tab.quick_bar" ||
       args[1].GetString() == "browser.theme.color_scheme2") {
     pref_name = args[1].GetString();
   }
