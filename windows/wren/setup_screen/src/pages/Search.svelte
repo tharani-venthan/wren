@@ -46,6 +46,14 @@
     let address = $state("");
     let problem = $state<string | null>(null);
 
+    // The form opens under the list, often below the fold: bring it into view
+    // with the cursor in it.
+    const reveal = (form: HTMLFormElement) => {
+        form.closest(".scrollable-page")
+            ?.scrollTo({ top: 1e5, behavior: "smooth" });
+        form.querySelector("input")?.focus({ preventScroll: true });
+    };
+
     const add = async (event: SubmitEvent) => {
         event.preventDefault();
         problem = await addEngine(name, address);
@@ -109,7 +117,7 @@
             {#if description}<p class="hint" aria-live="polite">{description}</p>{/if}
 
             {#if open}
-                <form onsubmit={add}>
+                <form onsubmit={add} use:reveal>
                     <input
                         aria-label="Name"
                         placeholder="Name, like My assistant"
