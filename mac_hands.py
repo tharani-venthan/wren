@@ -2,7 +2,7 @@
 
 Only for a computer nobody is using: it moves the real mouse and types.
 """
-import io, os, subprocess, time
+import io, os, subprocess, sys, time
 import Quartz as Q
 from ApplicationServices import (AXUIElementCopyAttributeValue, AXUIElementCreateApplication, AXValueGetValue, AXIsProcessTrusted,
                                  kAXValueCGPointType, kAXValueCGSizeType)
@@ -123,6 +123,17 @@ def menu(pid, title):
         if attr(item, "AXTitle") == title:
             return [str(attr(l, "AXTitle") or "") for m in attr(item, "AXChildren") or [] for l in attr(m, "AXChildren") or []]
     return None
+
+
+def less_movement():
+    """Turns the Mac's Reduce motion setting off if it is on; says how it was and is."""
+    from AppKit import NSWorkspace
+    ask = "from AppKit import NSWorkspace; print(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion())"
+    was = NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    r = subprocess.run(["defaults", "write", "com.apple.universalaccess", "reduceMotion", "-bool", "false"], capture_output=True, text=True)
+    time.sleep(1)
+    now = subprocess.run([sys.executable, "-c", ask], capture_output=True, text=True).stdout.strip()
+    return f"was {bool(was)}, now {now} {r.stderr.strip()}"
 
 
 def trusted():

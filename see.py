@@ -47,13 +47,14 @@ def prefs(values):
     json.dump(d, open(os.path.join(PROFILE, "Default", "Preferences"), "w"))
 
 
-def start(*urls, first_run=False):
+def start(*urls, first_run=False, switches=()):
     exe = APP if WIN else os.path.join(APP, "Contents", "MacOS", "Wren")
     args = [exe, f"--user-data-dir={PROFILE}", *([] if first_run else ["--no-first-run"]), "--no-default-browser-check", "--window-position=0,0",
             "--window-size=1300,800", f"--remote-debugging-port={PORT}", "--remote-allow-origins=*"]
     if MAC:
         args += ["--use-mock-keychain", f"--wren-snapshot-dir={SNAPS}"]
         os.makedirs(SNAPS, exist_ok=True)
+    args += switches
     # start(None) opens Wren with no address, as a person does.
     proc = subprocess.Popen(args + ([] if urls == (None,) else list(urls or ["about:blank"])), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     RUNNING["pid"] = proc.pid
@@ -108,6 +109,16 @@ def find(part):
     return None
 
 
+def wait_for(ask, right, seconds=15):
+    """Asks again until the answer is right or the time is up; GitHub's Mac is slow."""
+    until = time.time() + seconds
+    while True:
+        answer = ask()
+        if right(answer) or time.time() > until:
+            return answer
+        time.sleep(0.5)
+
+
 def open_tab(url, wait=4):
     call(browser_ws(), "Target.createTarget", {"url": url})
     time.sleep(wait)
@@ -142,6 +153,8 @@ def close_tab(part):
 def click_in_page(part, selector_js, shift=False):
     """A real click (not a scripted one) on the element `selector_js` finds in the page."""
     t = find(part)
+    # Scrolled into view first: the Mac's screen is small.
+    js(part, f"({selector_js})?.scrollIntoView({{block: 'center', behavior: 'instant'}}); 1"); time.sleep(0.5)
     box = js(part, f"(() => {{ const r = ({selector_js}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()")
     if not t or not isinstance(box, list):
         return False
@@ -292,20 +305,25 @@ def case_newtab():
     prefs({**BASE, "helium.browser.layout": 2})
     start("chrome://newtab")
     time.sleep(7)
-    empty = js("chrome://newtab", f"(() => {{ const e = {SECTIONS}; return e ? e.shadowRoot.querySelector('#empty')?.innerText || 'no empty message' : 'no sections element'; }})()")
+    empty = wait_for(lambda: js("chrome://newtab", f"(() => {{ const e = {SECTIONS}; return e ? e.shadowRoot.querySelector('#empty')?.innerText || 'no empty message' : 'no sections element'; }})()"),
+                     lambda a: isinstance(a, str) and "saved sites" in a)
     say(isinstance(empty, str) and "saved sites" in empty, "a new profile shows the friendly empty message", empty)
     shot("1-empty")
     made = js("chrome://newtab", f"""(async () => {{
       const e = {SECTIONS}; const q = s => e.shadowRoot.querySelector(s); const qa = s => [...e.shadowRoot.querySelectorAll(s)];
       const wait = ms => new Promise(r => setTimeout(r, ms));
+      const until = async f => {{ for (let n = 0; n < 60 && !f(); n++) await wait(100); return f(); }};
       for (const name of ['Work', 'Reading']) {{
-        q('#newSection').click(); await e.updateComplete; await wait(100);
-        const i = q('#newSectionInput'); i.value = name; i.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter'}})); await wait(700);
+        q('#newSection').click(); await e.updateComplete;
+        const i = await until(() => q('#newSectionInput')); i.value = name; i.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter'}}));
+        await until(() => qa('.tab').some(b => b.textContent.trim() === name)); await wait(500);
       }}
       qa('.tab').find(b => b.textContent.trim() === 'Work').click(); await e.updateComplete;
       for (const [url, title] of [['github.com', 'GitHub'], ['en.wikipedia.org', ''], ['example.com', 'Example']]) {{
-        q('.tile.add').click(); await wait(300);
-        q('#addUrl').value = url; q('#addTitle').value = title; q('#add form').requestSubmit(); await wait(800);
+        const had = qa('.tile').length;
+        q('.tile.add').click(); await until(() => q('#add')?.open && q('#addUrl'));
+        q('#addUrl').value = url; q('#addTitle').value = title; q('#add form').requestSubmit();
+        await until(() => qa('.tile').length > had && !q('#add')?.open); await wait(500);
       }}
       return {{tabs: qa('.tab').map(b => b.textContent.trim()), tiles: qa('.tile').map(t => t.innerText.trim())}};
     }})()""")
@@ -491,7 +509,10 @@ def smooth(saver_state):
         print(f"Windows animations were {'on' if was.value else 'off'}, now {'on' if now.value else 'off'}", flush=True)
     prefs({**BASE, "helium.browser.layout": 2})
     json.dump({"performance_tuning": {"battery_saver_mode": {"state": saver_state}}}, open(os.path.join(PROFILE, "Local State"), "w"))
-    start("https://example.com")
+    if MAC and ON_GITHUB:
+        # As on Windows: GitHub's computers have movement switched off, a person's has it on.
+        print("this Mac asks for less movement:", mac_hands.less_movement(), flush=True)
+    start("https://example.com", switches=["--force-prefers-no-reduced-motion"] if MAC else [])
     time.sleep(7)
     open_tab("chrome://settings/appearance", 5)
     results_ms = []

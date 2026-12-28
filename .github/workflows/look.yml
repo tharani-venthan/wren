@@ -27,7 +27,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   mac:
-    strategy: { fail-fast: false, matrix: { build: ["52183717848"], case: [lights, menu, sidebar, lasttab, lasttabtop, newtab, peek, settings, smoothplain, smoothsaver] } }
+    strategy: { fail-fast: false, matrix: { build: ["52183717848"], case: [peek, newtab, smoothsaver, smoothplain] } }
     runs-on: macos-26
     timeout-minutes: 20
     defaults: { run: { shell: bash } }
