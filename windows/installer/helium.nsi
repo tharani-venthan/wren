@@ -41,6 +41,7 @@ Var InstallType
 Var SetupExitCode
 Var SetupFlags
 Var InstallFailed
+Var UpdatedWhileOpen
 Var RadioUser
 Var RadioSystem
 Var SystemInstallExists
@@ -70,6 +71,7 @@ Page custom InstallTypePage InstallTypePageLeave
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${PRODUCT_NAME}"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchHelium
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishPageShow
 !insertmacro MUI_PAGE_FINISH
 
 ; --- Language ---
@@ -198,6 +200,7 @@ FunctionEnd
 
 Section "Install" SecInstall
   StrCpy $InstallFailed ""
+  StrCpy $UpdatedWhileOpen ""
 
   ; Extract setup files to temp directory
   SetOutPath "$TEMP\helium_install"
@@ -242,12 +245,6 @@ Section "Install" SecInstall
     ${Case} "3"
       ; EXISTING_VERSION_LAUNCHED
       DetailPrint "Existing ${PRODUCT_NAME} installation is up to date."
-      ${Break}
-
-    ${Case} "30"
-      ; IN_USE_UPDATED
-      DetailPrint "${PRODUCT_NAME} has been updated. Please restart the browser for changes to take effect."
-      MessageBox MB_OK|MB_ICONINFORMATION "${PRODUCT_NAME} is updated.$\r$\n$\r$\nClose ${PRODUCT_NAME} and open it again to use the new version." /SD IDOK
       ${Break}
 
     ${Case} "4"
@@ -311,6 +308,18 @@ Section "Install" SecInstall
 
   ${EndSwitch}
 
+  ; setup.exe answers 0 whether or not the browser was open. When it was, the
+  ; new program waits beside the old one until the browser is opened again.
+  ${If} $InstallType == "system"
+    StrCpy $0 "$PROGRAMFILES64"
+  ${Else}
+    StrCpy $0 "$LOCALAPPDATA"
+  ${EndIf}
+  ${If} $InstallFailed == ""
+  ${AndIf} ${FileExists} "$0\${PRODUCT_COMPANY_PATH}\${PRODUCT_NAME}\Application\new_chrome.exe"
+    StrCpy $UpdatedWhileOpen "1"
+  ${EndIf}
+
   ; Clean up extracted files
   DetailPrint "Cleaning up..."
   Delete "$TEMP\helium_install\setup.exe"
@@ -324,8 +333,18 @@ Section "Install" SecInstall
 SectionEnd
 
 ; =============================================================================
-; Finish Page - Launch Function
+; Finish Page
 ; =============================================================================
+
+Function FinishPageShow
+  ; Launching now would only open another window of the old version.
+  ${If} $UpdatedWhileOpen == "1"
+    SendMessage $mui.FinishPage.Title ${WM_SETTEXT} 0 "STR:${PRODUCT_NAME} is updated"
+    SendMessage $mui.FinishPage.Text ${WM_SETTEXT} 0 "STR:Close ${PRODUCT_NAME} and open it again to use the new version.$\r$\n$\r$\nClick Finish to close Setup."
+    ${NSD_Uncheck} $mui.FinishPage.Run
+    ShowWindow $mui.FinishPage.Run ${SW_HIDE}
+  ${EndIf}
+FunctionEnd
 
 Function LaunchHelium
   ${If} $InstallType == "system"
