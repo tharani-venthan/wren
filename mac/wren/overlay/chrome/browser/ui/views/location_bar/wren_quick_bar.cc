@@ -34,6 +34,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/common/webui_url_constants.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_node.h"
 #include "components/keyed_service/core/service_access_type.h"
@@ -659,6 +660,12 @@ class QuickBarView : public views::BoxLayoutView,
         FROM_HERE, base::BindOnce(&QuickBarView::Go, browser, line));
   }
 
+  // chrome://newtab is what the tab shows; the page behind it has another
+  // address (chrome://new-tab-page).
+  static bool IsNewTabPage(const GURL& url) {
+    return url == chrome::ChromeUINewTabURLAsGURL() || search::IsNTPURL(url);
+  }
+
   static void Go(base::WeakPtr<BrowserWindowInterface> browser,
                  const Line& line) {
     if (!browser) {
@@ -673,8 +680,7 @@ class QuickBarView : public views::BoxLayoutView,
         browser->GetTabStripModel()->GetActiveWebContents();
     if (line.open_already) {
       params.disposition = WindowOpenDisposition::kSwitchToTab;
-    } else if (here && search::IsNTPOrRelatedURL(here->GetVisibleURL(),
-                                                 browser->GetProfile())) {
+    } else if (here && IsNewTabPage(here->GetVisibleURL())) {
       // No need to leave an empty tab behind.
       params.disposition = WindowOpenDisposition::kCurrentTab;
     } else {
