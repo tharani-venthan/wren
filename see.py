@@ -53,7 +53,9 @@ def start(*urls, first_run=False, switches=()):
     args = [exe, f"--user-data-dir={PROFILE}", *([] if first_run else ["--no-first-run"]), "--no-default-browser-check", "--window-position=0,0",
             "--window-size=1300,800", f"--remote-debugging-port={PORT}", "--remote-allow-origins=*"]
     if MAC:
-        args += ["--use-mock-keychain", f"--wren-snapshot-dir={SNAPS}"]
+        # The real keychain only on GitHub's Macs, to see what a person is asked after an update.
+        real = ON_GITHUB and os.environ.get("REAL_KEYCHAIN")
+        args += [*([] if real else ["--use-mock-keychain"]), f"--wren-snapshot-dir={SNAPS}"]
         os.makedirs(SNAPS, exist_ok=True)
     args += switches
     # start(None) opens Wren with no address, as a person does.
@@ -690,6 +692,45 @@ def case_upgradenew():
     key(T, ctrl=True); time.sleep(2); shot("3-quick-bar")
     say(len(pages()) == n, "the quick bar opens over the page", pages())
     key(ESC)
+
+
+def on_screen():
+    """Which programs have a window up, so a question from macOS shows in the log."""
+    import Quartz
+    found = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0) or []
+    return sorted({str(w.get("kCGWindowOwnerName")) for w in found if w.get("kCGWindowLayer", 0) != 25})
+
+
+def cookie(value=None):
+    page = find("example.com")
+    if value:
+        return call(page["webSocketDebuggerUrl"], "Network.setCookie", {"name": "kept", "value": value, "url": "https://example.com/", "expires": time.time() + 9e5})
+    r = call(page["webSocketDebuggerUrl"], "Network.getCookies", {"urls": ["https://example.com/"]})
+    return [(c["name"], c["value"]) for c in r.get("result", {}).get("cookies", [])]
+
+
+def case_keychainold():
+    """Version 1 on the Mac's own keychain, with something saved that needs its key."""
+    prefs(BASE)
+    start("https://example.com"); time.sleep(12)
+    print("windows on the screen:", on_screen(), flush=True)
+    cookie("bird"); time.sleep(3)
+    say(("kept", "bird") in cookie(), "version 1 saved a sign-in cookie", cookie())
+    shot("k1-version-1"); time.sleep(32)  # Cookies are written to the disk every half a minute.
+
+
+def case_keychainnew():
+    """The new version after it: does macOS ask for the password, and is the cookie still there?"""
+    start("https://example.com"); time.sleep(15)
+    seen = on_screen()
+    print("windows on the screen:", seen, flush=True)
+    subprocess.run(["screencapture", "-x", os.path.join(SHOTS, "k2-after-the-update.png")])
+    say(not any("Security" in w or "securityd" in w.lower() for w in seen), "macOS asks for nothing after the update", seen)
+    try:
+        kept = cookie()
+    except Exception as e:
+        kept = f"no answer while macOS waits: {type(e).__name__}"
+    say(("kept", "bird") in kept, "the sign-in cookie is still there", kept)
 
 
 def case_firstslidekept():

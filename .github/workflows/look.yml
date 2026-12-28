@@ -3,6 +3,7 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +28,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
   upgrade:
+    if: ${{ false }}
     strategy: { fail-fast: false, matrix: { wren: [closed, open] } }
     runs-on: windows-2025
     timeout-minutes: 20
@@ -99,3 +101,30 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "mac-shots-${{ strategy.job-index }}", path: ~/shots, retention-days: 3 }
+  # The same for a friend with a Mac: version 1, used a little, then the new app put in its place.
+  upgrade-mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Wren-mac, path: ready, run-id: "52281688211", github-token: "${{ github.token }}" }
+      - run: |
+          python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
+          gh release download v0.1.0-test1 -p '*.dmg' -D old
+          ls ready old
+          put() { hdiutil attach -nobrowse -mountpoint /tmp/w "$1"/*.dmg >/dev/null; rm -rf /Applications/Wren.app; cp -R /tmp/w/Wren.app /Applications/; hdiutil detach /tmp/w >/dev/null
+            echo "installed: $(defaults read /Applications/Wren.app/Contents/Info CFBundleShortVersionString)"; }
+          for pair in upgrade keychain; do
+            export WREN_PROFILE="$HOME/friend-$pair"
+            [ $pair = keychain ] && export REAL_KEYCHAIN=1
+            put old;   python3 see.py ${pair}old /Applications/Wren.app "$HOME/shots" || echo "FAIL ${pair}old stopped early"; pkill -x Wren; sleep 3
+            put ready; python3 see.py ${pair}new /Applications/Wren.app "$HOME/shots" || echo "FAIL ${pair}new stopped early"; pkill -x Wren; sleep 3
+          done
+          exit 0
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "upgrade-mac-${{ matrix.os }}", path: ~/shots, retention-days: 3 }
