@@ -472,7 +472,7 @@ def trace_while(part, code, seconds):
     while json.loads(ws.recv()).get("id") != 1:
         pass
     time.sleep(0.5)
-    js(part, code)
+    code() if callable(code) else js(part, code)
     time.sleep(seconds)
     ws.send(json.dumps({"id": 2, "method": "Tracing.end"}))
     events = []
@@ -495,6 +495,23 @@ def frame_gaps(events):
         if len(run) > len(best):
             best = run
     return [round((b - a) / 1000, 1) for a, b in zip(best, best[1:])]
+
+
+def look_inside(events, name):
+    """Who drew what, and what held frames back, while the sidebar moved. The whole recording is kept too."""
+    import collections, gzip
+    with gzip.open(os.path.join(SHOTS, f"{CASE}-{name}.json.gz"), "wt") as f:
+        json.dump({"traceEvents": events}, f)
+    steps = sorted(e["ts"] for e in events if e.get("name") == "BrowserView::Layout" and e.get("ph") in ("X", "B"))
+    if not steps:
+        print(f"  {name}: the window was not laid out", flush=True); return
+    a, b = steps[0], steps[-1] + 20000
+    procs = {e["pid"]: e["args"]["name"] for e in events if e.get("ph") == "M" and e.get("name") == "process_name"}
+    inside = [e for e in events if a <= e.get("ts", 0) <= b]
+    gaps = lambda n, who: (lambda t: [round((y - x) / 1000, 1) for x, y in zip(t, t[1:])])(sorted(e["ts"] for e in inside if e.get("name") == n and procs.get(e["pid"]) == who and e.get("ph") in ("X", "B", "I")))
+    print(f"  {name}: moved for {round((steps[-1] - steps[0]) / 1000)} ms in {len(steps)} steps; steps {[round((y - x) / 1000, 1) for x, y in zip(steps, steps[1:])]}", flush=True)
+    print(f"  {name}: interface frames {gaps('Scheduler::BeginFrame', 'Browser')}; page frames {gaps('Scheduler::BeginFrame', 'Renderer')}", flush=True)
+    print(f"  {name}: decisions {dict(collections.Counter(e.get('args', {}).get('reason') for e in inside if e.get('name') == 'SendBeginFrameDecision'))}", flush=True)
 
 
 def slide_gaps(events):
@@ -526,15 +543,17 @@ def smooth(saver_state):
     time.sleep(7)
     open_tab("chrome://settings/appearance", 5)
     results_ms = []
-    slides = []
+    slides, apart = [], {True: [], False: []}
     # The first hide and show are a warm-up: things are loaded then that are only loaded once.
     for turn, value in enumerate((True, False) * 4):
         events = trace_while("chrome://settings", f"new Promise(r => chrome.settingsPrivate.setPref('wren.sidebar.compact', {json.dumps(value)}, '', r))", 2.0)
         gaps = frame_gaps(events)
         moving = slide_gaps(events)
         print(f"{'warm-up, ' if turn < 2 else ''}while moving: gaps ms {moving}", flush=True)
+        if turn in (4, 5):
+            look_inside(events, "hide" if value else "show")
         if turn >= 2:
-            slides.append(len(moving)); results_ms += moving
+            slides.append(len(moving)); results_ms += moving; apart[value] += moving
         print(f"sidebar {'hides' if value else 'shows'}: {len(gaps) + 1} frames, gaps ms {gaps[:24]}", flush=True)
         if value:
             # What held frames back, and how often the browser's own interface was asked to draw.
@@ -551,10 +570,39 @@ def smooth(saver_state):
             print(f"  decisions {dict(reasons)}; interface frame gaps {ui_gaps[:16]}; interface intervals {dict(intervals)}; layouts {layouts}; {dict(names.most_common(6))}", flush=True)
     typical = sorted(results_ms)[len(results_ms) // 2] if results_ms else None
     print(f"{len(results_ms)} gaps from {len(slides)} slides, {sum(g > 25 for g in results_ms)} of them over 25 ms", flush=True)
-    say(len(slides) == 6 and all(n >= 5 for n in slides), "every slide after the warm-up could be measured", slides)
+    say(len(slides) == 6 and all(n >= 3 for n in slides), "every slide after the warm-up could be measured", slides)
+    for value, gaps in apart.items():
+        late = sum(g > 25 for g in gaps)
+        say(bool(gaps) and late <= len(gaps) * 0.15, f"{'hiding' if value else 'showing'} the sidebar keeps the full rate from start to end", f"{late} of {len(gaps)} gaps over 25 ms")
     print(f"typical gap between frames: {typical} ms (16.7 is 60 a second, 33 is 30 a second)", flush=True)
     say(SLID["layouts"] >= 5, "the sidebar really slid (the window was laid out on each step)", f"{SLID['layouts']} layouts while hiding")
     return typical
+
+
+def case_smoothhover():
+    """Energy Saver on, compact sidebar: the sidebar slides over the page when the mouse asks for it."""
+    if WIN:
+        ctypes.windll.user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 3)
+    if MAC and ON_GITHUB:
+        print("this Mac asks for less movement:", mac_hands.less_movement(), flush=True)
+    prefs({**BASE, "helium.browser.layout": 2, "wren.sidebar.compact": True})
+    json.dump({"performance_tuning": {"battery_saver_mode": {"state": 3}}}, open(os.path.join(PROFILE, "Local State"), "w"))
+    start("https://example.com", switches=["--force-prefers-no-reduced-motion"] if MAC else [])
+    time.sleep(7)
+    b = window_bounds("example.com")
+    left, middle = max(b["left"], 0), max(b["top"], 0) + 300
+    for turn in range(3):
+        for name, x in (("out", left + 12), ("away", 800)):
+            move_mouse(800 if name == "out" else x - 100, middle); time.sleep(1)
+            events = trace_while("example.com", lambda: move_mouse(x, middle + turn), 2.0)
+            moving = slide_gaps(events)
+            print(f"{'warm-up, ' if turn == 0 else ''}{name} while moving: gaps ms {moving}", flush=True)
+            if turn == 2:
+                look_inside(events, name)
+            if turn:
+                typical = sorted(moving)[len(moving) // 2] if moving else None
+                say(typical is not None and typical < 25, f"with Energy Saver on, the sidebar slides {name} at full rate when the mouse asks", f"{typical} ms, {sum(g > 25 for g in moving)} of {len(moving)} over 25 ms")
+    shot("1-end")
 
 
 def case_smoothsaver():

@@ -3,13 +3,12 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
-    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
         build: ["52236115369"]
         name: [all]
-        case: [quickbar, looks, themes, setup, settings, sidebar, menu, newtab, peek, lasttab, lasttabtop, smoothplain, smoothsaver]
+        case: [smoothsaver, smoothplain, smoothhover]
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
@@ -28,6 +27,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
+    if: ${{ false }}
     strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], build: ["52264769559"], group: ["setup themes looks quickbar", "lights menu sidebar lasttab lasttabtop newtab peek settings smoothsaver smoothplain"] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
