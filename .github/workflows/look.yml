@@ -28,7 +28,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
-    strategy: { fail-fast: false, matrix: { os: [macos-26], build: ["52264769559"], group: ["staystill staymouse staystill lights"] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], build: ["52264769559"], group: ["staystill staymouse lights smoothsaver smoothhover"] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -42,6 +42,7 @@ jobs:
           codesign --verify --deep --strict /Applications/Wren.app && echo signature-ok
           sw_vers -productVersion
           python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
+          clang -fobjc-arc -framework Cocoa buttons_probe.m -o /tmp/probe 2>/dev/null && /tmp/probe 2>&1 | sed -E 's/^.*\] /PROBE /' || true
           for c in ${{ matrix.group }}; do
             echo "CASE $c"
             python3 see.py "$c" /Applications/Wren.app "$HOME/shots" || echo "FAIL $c stopped early"
