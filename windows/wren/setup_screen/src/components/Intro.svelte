@@ -1,23 +1,45 @@
 <script lang="ts">
-    // Wren's launch. The order and timings follow Ardia's setup (icon, then
-    // the name letter by letter, the tagline, a pause, and a soft exit);
-    // the scene, name and icon are Wren's.
-    import { onMount } from "svelte";
+    // Wren's launch, the first of the five steps: the icon, the name letter
+    // by letter, the tagline, and then one button. The scene, name and icon
+    // are Wren's own.
+    import { onMount, untrack } from "svelte";
+    import { Link } from "@imput/helium-prism";
+    import { parseLocalizedString } from "../lib/i18n";
+    import { s } from "../lib/strings";
     import WrenIcon from "./WrenIcon.svelte";
 
-    const { leaving, onfinish }: { leaving: boolean; onfinish: () => void } =
-        $props();
+    type Props = {
+        leaving: boolean;
+        // Play the launch; otherwise show its last frame.
+        replay: boolean;
+        onstart: () => void;
+    };
+    const { leaving, replay, onstart }: Props = $props();
 
     const NAME = "Wren";
     const LETTERS_AT = 1150;
     const LETTER_STEP = 55;
     const LETTER = 520;
     const TAGLINE_AT = LETTERS_AT + (NAME.length - 1) * LETTER_STEP + LETTER + 150;
-    const EXIT_AT = TAGLINE_AT + 600 + 1100;
+    const READY_AT = TAGLINE_AT + 600 + 250;
+
+    const termsParts = parseLocalizedString(s.welcome.terms);
 
     let running = $state(false);
+    // The button is up and waiting.
+    let ready = $state(untrack(() => !replay));
+    // The launch was cut short (or isn't played): no letter-by-letter.
+    let skipped = $state(untrack(() => !replay));
+
+    const skip = () => {
+        skipped = true;
+        ready = true;
+    };
 
     onMount(() => {
+        if (!replay) {
+            return;
+        }
         let timer = 0;
         const start = () => {
             if (document.visibilityState !== "visible" || running) {
@@ -26,7 +48,8 @@
             running = true;
             const reduced = window.matchMedia(
                 "(prefers-reduced-motion: reduce)").matches;
-            timer = window.setTimeout(onfinish, reduced ? 1800 : EXIT_AT);
+            timer = window.setTimeout(() => (ready = true),
+                reduced ? 300 : READY_AT);
         };
         start();
         document.addEventListener("visibilitychange", start);
@@ -38,12 +61,18 @@
 </script>
 
 <svelte:window onkeydown={(event) => {
-    if (event.key === "Escape" && !leaving) {
-        onfinish();
+    if (leaving) {
+        return;
+    }
+    if (event.key === "Escape" && !ready) {
+        skip();
+    } else if (event.key === "Enter" && ready) {
+        onstart();
     }
 }} />
 
-<div class="intro" class:running class:leaving inert={leaving}>
+<div class="intro" class:running class:skipped class:ready class:leaving
+    inert={leaving}>
     <div class="lockup">
         <div class="icon"><WrenIcon size="96px" /></div>
         <h1 aria-label={NAME}>
@@ -53,11 +82,27 @@
                 >{letter}</span>
             {/each}
         </h1>
-        <p style:animation-delay={`${TAGLINE_AT}ms`}>
+        <p class="tagline" style:animation-delay={`${TAGLINE_AT}ms`}>
             A light, private home for the web
         </p>
+        <div class="begin" inert={!ready}>
+            <button class="primary start" onclick={onstart}>Get started</button>
+            <p class="terms">
+                {#each termsParts as part}
+                    {#if part.kind === "linkPrivacy"}
+                        <Link href="https://helium.computer/privacy">{part.text}</Link>
+                    {:else if part.kind === "linkTerms"}
+                        <Link href="https://helium.computer/terms">{part.text}</Link>
+                    {:else}
+                        {part.text}
+                    {/if}
+                {/each}
+            </p>
+        </div>
     </div>
-    <button class="skip" onclick={onfinish}>Skip</button>
+    {#if !ready}
+        <button class="skip" onclick={skip}>Skip</button>
+    {/if}
 </div>
 
 <style>
@@ -74,13 +119,15 @@
         animation: appear 0.5s ease-out both;
     }
 
-    @media (prefers-color-scheme: dark) {
-        .intro {
-            --ink: #fff3e6;
-            --soft-ink: #e6c7ab;
-        }
-        .intro .skip { background: rgba(255, 226, 200, 0.16); }
-        .intro .skip:hover { background: rgba(255, 226, 200, 0.26); }
+    :global(:root[data-scheme="dark"]) .intro {
+        --ink: #fff3e6;
+        --soft-ink: #e6c7ab;
+    }
+    :global(:root[data-scheme="dark"]) .intro .skip {
+        background: rgba(255, 226, 200, 0.16);
+    }
+    :global(:root[data-scheme="dark"]) .intro .skip:hover {
+        background: rgba(255, 226, 200, 0.26);
     }
 
     .lockup {
@@ -88,20 +135,20 @@
         flex-direction: column;
         align-items: center;
         gap: 16px;
-        margin-top: -12vh;
+        margin-top: -4vh;
         transition:
-            transform 0.65s cubic-bezier(0.45, 0, 0.55, 1),
-            opacity 0.3s ease-in 0.3s;
+            transform 0.6s cubic-bezier(0.45, 0, 0.55, 1),
+            opacity 0.3s ease-in 0.2s;
     }
 
     .leaving .lockup {
-        transform: scale(1.08);
+        transform: scale(1.06);
         opacity: 0;
     }
 
     .icon,
     h1 span,
-    p {
+    .tagline {
         opacity: 0;
     }
 
@@ -123,13 +170,62 @@
         animation: letter-in 0.52s cubic-bezier(0.33, 1, 0.68, 1) both;
     }
 
-    p {
+    .tagline {
         font-size: 17px;
         color: var(--soft-ink);
     }
 
-    .running p {
+    .running .tagline {
         animation: tagline-in 0.6s cubic-bezier(0.33, 1, 0.68, 1) both;
+    }
+
+    /* Cut short, or seen before: everything is simply there. */
+    .skipped .icon,
+    .skipped h1 span,
+    .skipped .tagline {
+        opacity: 1;
+        animation: none;
+    }
+
+    /* The button's room is always kept, so the name doesn't move when it
+       comes in. */
+    .begin {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+        margin-top: 22px;
+        opacity: 0;
+        transform: translateY(8px);
+        transition: opacity 0.4s ease-out, transform 0.4s ease-out;
+    }
+    .ready .begin {
+        opacity: 1;
+        transform: none;
+    }
+
+    .start {
+        height: 48px;
+        min-width: 180px;
+        padding-inline: 30px;
+        border-radius: 24px;
+        justify-content: center;
+        font-size: 16px;
+        font-weight: 550;
+        box-shadow: 0 10px 30px -10px rgba(120, 50, 10, 0.55);
+    }
+
+    .terms {
+        max-width: 420px;
+        text-wrap: balance;
+        margin: 0;
+        font-size: 12.5px;
+        line-height: 18px;
+        text-align: center;
+        color: var(--soft-ink);
+    }
+    .terms :global(a) {
+        color: inherit;
     }
 
     .skip {
@@ -143,9 +239,6 @@
     }
     .skip:hover {
         background: rgba(40, 20, 8, 0.46);
-    }
-    .leaving .skip {
-        opacity: 0;
     }
 
     @keyframes appear {
@@ -168,11 +261,12 @@
     @media (prefers-reduced-motion: reduce) {
         .icon,
         h1 span,
-        p {
+        .tagline {
             opacity: 1;
             animation: none !important;
         }
         .lockup { transition: opacity 0.2s; }
         .leaving .lockup { transform: none; }
+        .begin { transition: opacity 0.2s; transform: none; }
     }
 </style>

@@ -1,169 +1,133 @@
 <script lang="ts">
+    // Wren: the bar under every step. The big button always says what
+    // happens next; skipping is the quiet link beside it.
     import { IconArrowLeft, Spinner } from "@imput/helium-prism";
     import { s } from "../lib/strings";
-    import { SvelteSet } from "svelte/reactivity";
     import { pickedApps, pinPickedApps } from "../lib/apps";
     import {
-        acceptLatestSchema,
-        askToBeDefault,
-        importableProfiles,
-        importDiscovery,
-        importProfile,
-        openNewTab,
-        setPref,
+        acceptLatestSchema, askToBeDefault, canBeDefaultBrowser,
+        isDefaultBrowser, openNewTab, preferences, setPref,
     } from "../lib/browser";
+    import { bring, failed, nothingToBring, phase, picked } from "../lib/bring";
     import {
-        nextPage,
-        previousPage,
-        currentPage,
-        comingFrom,
-        progress,
-        quickSetup,
+        currentPage, launching, nextPage, previousPage,
         userChoseHeliumAsDefault,
-        selectedProfiles,
-        previouslyImportedProfiles,
     } from "../lib/onboarding-flow";
+
+    const GROW = 1100;
+    const DONE_PAUSE = 800;
 
     let working = $state(false);
 
-    // "Next" is disabled while profiles are importing or refreshing. Importing
-    // may show a browser-level error, such as a request to close the other
-    // browser. Refreshing may (re)move the previously targeted profiles. The
-    // user has to be aware of both.
-    const nextDisabled = $derived(
-        working || ($currentPage === "DataImport" && $importDiscovery.refreshing)
-    );
+    // Something is picked and not yet brought over.
+    const toBring = $derived($currentPage === "Bring" && !!$picked
+        && $phase !== "done" && $phase !== "missing");
 
-    const doNext = async () => {
-        switch ($currentPage) {
-        case "ComingFrom":
-            // Quick setup skips the services page, so continuing past the
-            // notice under the question is the consent, as "Use defaults"
-            // was in Helium.
-            if ($quickSetup) {
-                acceptLatestSchema();
-                await setPref("services.user_consented", true);
-                await setPref("completed_onboarding", true);
-            }
-            break;
-
-        case "HeliumServices":
-            // if the user pressed "next" on the HeliumServices page,
-            // then we mark consent (having seen the page) as true
-            await setPref("services.user_consented", true);
-            acceptLatestSchema();
-            break;
-
-        case "DefaultBrowser":
-            if ($userChoseHeliumAsDefault) {
-                askToBeDefault();
-            }
-            break;
-
-        case "DataImport":
-            // FIXME: handle errors
-            await Promise.allSettled(
-                $importableProfiles
-                    .filter(profile => $selectedProfiles.has(profile.id))
-                    .map(profile => importProfile(profile.index, {
-                        bookmarks: true,
-                        history: true,
-                        extensions: true
-                    }))
-            );
-
-            $previouslyImportedProfiles = new SvelteSet([
-                ...$previouslyImportedProfiles,
-                ...$selectedProfiles,
-            ]);
-            $selectedProfiles.clear();
-            break;
-        }
-    };
-
-    const next = () => {
-        working = true;
-        doNext()
-            .catch(() => {})
-            .finally(() => {
-                working = false;
-                nextPage();
-            });
-    }
-
-    const isFinish = $derived($currentPage === "Finish");
     const label = $derived.by(() => {
         switch ($currentPage) {
-            case "ComingFrom": return $comingFrom === null ? "Skip" : "Continue";
-            case "Apps": return $pickedApps.size ? "Continue" : "Skip";
-            case "DataImport":
-                return $selectedProfiles.size ? "Bring it over" : "Continue";
-            case "Finish": return "Start browsing";
+            case "Bring":
+                return !toBring ? "Continue"
+                    : $failed ? "Try again" : "Bring them over";
+            case "Ready": return "Start browsing";
             default: return "Continue";
         }
     });
+    const quiet = $derived(toBring ? "Not now" : null);
+    const disabled = $derived(working || $launching
+        || (toBring && $nothingToBring));
+
+    // Continuing past the first question is the consent to Wren services,
+    // which that step says in words; "More options" has the switches.
+    const consent = async () => {
+        if (($preferences as Record<string, unknown>)["services.user_consented"]) {
+            return;
+        }
+        acceptLatestSchema();
+        await setPref("services.user_consented", true);
+        await setPref("completed_onboarding", true);
+    };
+
+    const pause = (ms: number) => new Promise(r => window.setTimeout(r, ms));
 
     const finish = async () => {
+        if (canBeDefaultBrowser && !$isDefaultBrowser
+            && $userChoseHeliumAsDefault) {
+            askToBeDefault();
+        }
+        launching.set(true);
+        const reduced = window.matchMedia(
+            "(prefers-reduced-motion: reduce)").matches;
+        await pause(reduced ? 200 : GROW);
         await setPref("completed_onboarding", true);
         pinPickedApps();
-        openNewTab();
+        // Outside Wren there is no new tab to open; App.svelte says so.
+        if (!import.meta.env.DEV) {
+            openNewTab();
+        }
+    };
+
+    const go = async () => {
+        if (working) {
+            return;
+        }
+        working = true;
+        try {
+            if ($currentPage === "Ready") {
+                await finish();
+                return;
+            }
+            if (toBring) {
+                if (!await bring()) {
+                    return;
+                }
+                // A moment to see that it worked.
+                await pause(DONE_PAUSE);
+            }
+            if ($currentPage === "Bring") {
+                await consent();
+            }
+            nextPage();
+        } finally {
+            working = false;
+        }
+    };
+
+    const skip = async () => {
+        await consent();
+        nextPage();
     };
 </script>
 
 <div class="bar">
-    <div class="progress" aria-hidden="true">
-        <span style:transform={`scaleX(${$progress})`}></span>
-    </div>
-    <div class="buttons">
-        <button
-            class="circle back"
-            aria-label={s.button.back}
-            title={s.button.back}
-            disabled={working || $currentPage === "ComingFrom"}
-            onclick={previousPage}
-        ><IconArrowLeft /></button>
-        <button
-            class="primary go"
-            disabled={nextDisabled}
-            onclick={isFinish ? finish : next}
-        >
-            {#if working}<Spinner size={18} />{/if}
-            {label}
-        </button>
-    </div>
+    <button
+        class="circle back"
+        aria-label={s.button.back}
+        title={s.button.back}
+        disabled={working || $launching}
+        onclick={previousPage}
+    ><IconArrowLeft /></button>
+    <button class="primary go" {disabled} onclick={go}>
+        {#if working && !$launching}<Spinner size={18} />{/if}
+        {label}
+    </button>
+    <span class="gap"></span>
+    {#if quiet}
+        <button class="transparent quiet" disabled={working} onclick={skip}>{quiet}</button>
+    {/if}
 </div>
 
 <style>
     .bar {
         flex: none;
         height: 84px;
-        padding: 0 32px;
+        padding: 0 26px 0 32px;
         display: flex;
-        flex-direction: column;
-        justify-content: center;
-        gap: 14px;
-    }
-
-    .progress {
-        height: 2px;
-        border-radius: 1px;
-        overflow: hidden;
-        background: var(--edge);
-    }
-    .progress span {
-        display: block;
-        height: 100%;
-        background: var(--helium-blue);
-        transform-origin: left;
-        transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    .buttons {
-        display: flex;
+        align-items: center;
         gap: 8px;
+        box-shadow: inset 0 1px 0 var(--edge);
     }
 
-    .buttons button {
+    .bar :is(.back, .go) {
         height: 40px;
         border-radius: 20px;
     }
@@ -172,13 +136,15 @@
         width: 40px;
         transition: opacity 0.2s, background-color 0.2s;
     }
-    /* The slot stays, so Continue never moves under the pointer. */
     .back:disabled { opacity: 0.35; }
 
     .go {
-        min-width: 116px;
+        min-width: 124px;
         padding-inline: 22px;
         justify-content: center;
         font-weight: 550;
+        transition: opacity 0.2s, background-color 0.2s;
     }
+
+    .gap { flex: 1; }
 </style>

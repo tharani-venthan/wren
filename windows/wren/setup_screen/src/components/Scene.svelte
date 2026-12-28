@@ -64,26 +64,24 @@
         pointer-events: none;
         clip-path: inset(var(--pane-gap) var(--pane-gap) var(--pane-gap)
             var(--column) round 20px);
-        /* Ardia's landing: the poster draws in to the setup window. */
-        transition: clip-path 1.05s cubic-bezier(0.65, 0, 0.2, 1);
+        /* The poster draws in to the setup window, and out again at the end. */
+        transition: clip-path 0.9s cubic-bezier(0.65, 0, 0.2, 1);
     }
 
     .scene.full {
         clip-path: inset(0 0 0 0 round 0);
     }
 
-    @media (prefers-color-scheme: dark) {
-        .scene {
-            --sky-1: #2a1b15;
-            --sky-2: #40271e;
-            --sky-3: #6e3a22;
-            --glow: #e8803c;
-            --sun: #ffd3a1;
-            --hill-1: #573020;
-            --hill-2: #40241a;
-            --hill-3: #2b1a14;
-            --hill-4: #211611;
-        }
+    :global(:root[data-scheme="dark"]) .scene {
+        --sky-1: #2a1b15;
+        --sky-2: #40271e;
+        --sky-3: #6e3a22;
+        --glow: #e8803c;
+        --sun: #ffd3a1;
+        --hill-1: #573020;
+        --hill-2: #40241a;
+        --hill-3: #2b1a14;
+        --hill-4: #211611;
     }
 
     svg {

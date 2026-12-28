@@ -100,8 +100,22 @@ export function getHtml(this: SettingsAppearanceLayoutPageElement) {
   <div class="wren-theme">
     <div class="wren-theme-top">
       <div class="wren-picker">
-        <div class="wren-theme-label">Theme colour</div>
-        <div class="wren-swatches" role="radiogroup" aria-label="Theme colour">
+        <div class="wren-theme-label">Wren themes</div>
+        <div class="wren-row" role="group" aria-label="Wren themes">
+          ${this.themes_.map(theme => html`
+            <button class="wren-pill look" data-theme="${theme.name}"
+                aria-pressed="${this.activeTheme_() === theme.name}"
+                @click="${this.onThemeClick_}">
+              ${this.themeDots_(theme).map(colour => html`
+                <span class="wren-swatch" style="background:${colour}">
+                </span>`)}
+              ${theme.name}
+            </button>`)}
+        </div>
+
+        <div class="wren-theme-label">Or make your own from a colour</div>
+        <div class="wren-swatches" role="radiogroup"
+            aria-label="Make your own from a colour">
           <button class="wren-dot system" role="radio" data-swatch="system"
               title="System colours" aria-label="System colours"
               aria-checked="${this.picked_() === 'system'}"
@@ -162,22 +176,6 @@ export function getHtml(this: SettingsAppearanceLayoutPageElement) {
                 ${item.name}
               </button>`)}
           </div>` : ''}
-
-        <div class="wren-theme-label">Or one of Wren's looks</div>
-        <div class="wren-row">
-          ${this.themePresets_.map(preset => html`
-            <button class="wren-pill look" data-preset="${preset.name}"
-                aria-pressed="${this.activePreset_() === preset.name}"
-                @click="${this.onThemePresetClick_}">
-              <span class="wren-swatch"
-                  style="background:${preset.values['wren.theme.background']}">
-              </span>
-              <span class="wren-swatch"
-                  style="background:${preset.values['wren.theme.accent']}">
-              </span>
-              ${preset.name}
-            </button>`)}
-        </div>
       </div>
       <div class="wren-window" aria-hidden="true"
           ?top="${!this.showVerticalSettings_()}"

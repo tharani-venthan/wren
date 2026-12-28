@@ -8,6 +8,15 @@
    for (const char* pref :
         {"wren.theme.enabled", "wren.theme.accent_from_page",
          "wren.theme.incognito.enabled", "wren.settings.own_window"}) {
+@@ -250,7 +251,7 @@
+         "wren.theme.highlight", "wren.theme.accent",
+         "wren.theme.incognito.background", "wren.theme.incognito.foreground",
+         "wren.theme.incognito.accent", "wren.theme.gradient",
+-        "wren.theme.texture"}) {
++        "wren.theme.texture", "wren.theme.versions"}) {
+     (*s_allowlist)[pref] = settings_api::PrefType::kString;
+   }
+   (*s_allowlist)[::prefs::kHeliumZenMode] = settings_api::PrefType::kBoolean;
 --- a/chrome/browser/resources/new_tab_page/app.css
 +++ b/chrome/browser/resources/new_tab_page/app.css
 @@ -48,6 +48,7 @@
@@ -94,6 +103,733 @@
        pref-key="wren.tabs.stacks"
        label="$i18n{wrenTabStacks}"
        sub-label="$i18n{wrenTabStacksSubLabel}">
+@@ -95,8 +100,22 @@
+   <div class="wren-theme">
+     <div class="wren-theme-top">
+       <div class="wren-picker">
+-        <div class="wren-theme-label">Theme colour</div>
+-        <div class="wren-swatches" role="radiogroup" aria-label="Theme colour">
++        <div class="wren-theme-label">Wren themes</div>
++        <div class="wren-row" role="group" aria-label="Wren themes">
++          ${this.themes_.map(theme => html`
++            <button class="wren-pill look" data-theme="${theme.name}"
++                aria-pressed="${this.activeTheme_() === theme.name}"
++                @click="${this.onThemeClick_}">
++              ${this.themeDots_(theme).map(colour => html`
++                <span class="wren-swatch" style="background:${colour}">
++                </span>`)}
++              ${theme.name}
++            </button>`)}
++        </div>
++
++        <div class="wren-theme-label">Or make your own from a colour</div>
++        <div class="wren-swatches" role="radiogroup"
++            aria-label="Make your own from a colour">
+           <button class="wren-dot system" role="radio" data-swatch="system"
+               title="System colours" aria-label="System colours"
+               aria-checked="${this.picked_() === 'system'}"
+@@ -157,22 +176,6 @@
+                 ${item.name}
+               </button>`)}
+           </div>` : ''}
+-
+-        <div class="wren-theme-label">Or one of Wren's looks</div>
+-        <div class="wren-row">
+-          ${this.themePresets_.map(preset => html`
+-            <button class="wren-pill look" data-preset="${preset.name}"
+-                aria-pressed="${this.activePreset_() === preset.name}"
+-                @click="${this.onThemePresetClick_}">
+-              <span class="wren-swatch"
+-                  style="background:${preset.values['wren.theme.background']}">
+-              </span>
+-              <span class="wren-swatch"
+-                  style="background:${preset.values['wren.theme.accent']}">
+-              </span>
+-              ${preset.name}
+-            </button>`)}
+-        </div>
+       </div>
+       <div class="wren-window" aria-hidden="true"
+           ?top="${!this.showVerticalSettings_()}"
+--- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
+@@ -14,8 +14,8 @@
+ 
+ import {getCss} from './appearance_layout_page.css.js';
+ import {getHtml} from './appearance_layout_page.html.js';
+-import {ANGLES, gradientValues, isDark, mix, savedStops, SWATCHES, swatchStops, TEXTURES} from './wren_palette.js';
+-import type {ThemeValues} from './wren_palette.js';
++import {ANGLES, gradientValues, isDark, mix, savedStops, SWATCHES, swatchStops, swatchValues, TEXTURES, themeInUse, themeValues, WREN_THEMES} from './wren_palette.js';
++import type {ThemeValues, WrenTheme} from './wren_palette.js';
+ 
+ type PrefObject<T> = chrome.settingsPrivate.PrefObject<T>;
+ 
+@@ -80,76 +80,7 @@
+     {pref: 'wren.theme.incognito.accent', label: 'Accent'},
+   ];
+ 
+-  protected readonly themePresets_: Array<{
+-    name: string,
+-    values: Record<string, string|number|boolean>,
+-  }> = [
+-    {
+-      name: 'Dark-Side',
+-      values: {
+-        'wren.theme.background': '#242424',
+-        'wren.theme.foreground': '#ffffff',
+-        'wren.theme.highlight': '#006ed7',
+-        'wren.theme.accent': '#c91616',
+-        'wren.theme.coloring_mode': 2,
+-        'wren.theme.accent_from_page': true,
+-        'wren.theme.accent_saturation_limit': 100,
+-        'wren.theme.contrast': 5,
+-      },
+-    },
+-    {
+-      name: 'Eurasian Wren',
+-      values: {
+-        'wren.theme.background': '#faf6f0',
+-        'wren.theme.foreground': '#2e2418',
+-        'wren.theme.highlight': '#9a5b2e',
+-        'wren.theme.accent': '#e9dfd2',
+-        'wren.theme.coloring_mode': 0,
+-        'wren.theme.accent_from_page': false,
+-        'wren.theme.accent_saturation_limit': 100,
+-        'wren.theme.contrast': 1,
+-      },
+-    },
+-    {
+-      name: 'Cactus Wren',
+-      values: {
+-        'wren.theme.background': '#f7f0e4',
+-        'wren.theme.foreground': '#2a241c',
+-        'wren.theme.highlight': '#b4532a',
+-        'wren.theme.accent': '#6b5640',
+-        'wren.theme.coloring_mode': 1,
+-        'wren.theme.accent_from_page': false,
+-        'wren.theme.accent_saturation_limit': 100,
+-        'wren.theme.contrast': 2,
+-      },
+-    },
+-    {
+-      name: 'Dusk Wren',
+-      values: {
+-        'wren.theme.background': '#201a15',
+-        'wren.theme.foreground': '#f3ebe2',
+-        'wren.theme.highlight': '#d39a63',
+-        'wren.theme.accent': '#15110e',
+-        'wren.theme.coloring_mode': 0,
+-        'wren.theme.accent_from_page': false,
+-        'wren.theme.accent_saturation_limit': 100,
+-        'wren.theme.contrast': 4,
+-      },
+-    },
+-    {
+-      name: 'Fairy Wren',
+-      values: {
+-        'wren.theme.background': '#151c2a',
+-        'wren.theme.foreground': '#eaf1ff',
+-        'wren.theme.highlight': '#7db8ff',
+-        'wren.theme.accent': '#1d5fd6',
+-        'wren.theme.coloring_mode': 2,
+-        'wren.theme.accent_from_page': false,
+-        'wren.theme.accent_saturation_limit': 100,
+-        'wren.theme.contrast': 4,
+-      },
+-    },
+-  ];
++  protected readonly themes_: WrenTheme[] = WREN_THEMES;
+ 
+   private static readonly themePrefKeys_ = [
+     'wren.theme.enabled', 'wren.theme.background', 'wren.theme.foreground',
+@@ -159,6 +90,7 @@
+     'wren.theme.incognito.background', 'wren.theme.incognito.foreground',
+     'wren.theme.incognito.accent', 'wren.theme.corner_radius',
+     'wren.theme.gradient', 'wren.theme.gradient_angle', 'wren.theme.texture',
++    'wren.theme.versions',
+   ];
+ 
+   private loadThemePrefs_() {
+@@ -209,19 +141,21 @@
+     this.setFineTune_({'wren.theme.coloring_mode': Number(input.value)});
+   }
+ 
+-  protected onThemePresetClick_(e: Event) {
+-    const name = (e.currentTarget as HTMLElement).dataset['preset'];
+-    const preset = this.themePresets_.find(p => p.name === name);
+-    if (!preset) {
+-      return;
++  protected onThemeClick_(e: Event) {
++    const name = (e.currentTarget as HTMLElement).dataset['theme'];
++    const theme = this.themes_.find(t => t.name === name);
++    if (theme) {
++      this.editingCustom_ = false;
++      this.setThemePrefs_(themeValues(theme, this.darkQuery_.matches));
+     }
+-    this.setThemePrefs_({
+-      ...preset.values,
+-      'wren.theme.gradient': '',
+-      'wren.theme.enabled': true,
+-    });
+   }
+ 
++  // A theme's two dots: its page and its accent, light or dark as Wren is now.
++  protected themeDots_(theme: WrenTheme): string[] {
++    const version = this.darkQuery_.matches ? theme.dark : theme.light;
++    return [version.background, version.accent];
++  }
++
+   // Wren theme picker, the same as in setup.
+   protected readonly swatches_ = SWATCHES;
+   protected readonly textures_ = TEXTURES;
+@@ -237,13 +171,14 @@
+     }
+   }
+ 
+-  // A colour set by hand replaces any gradient.
++  // A colour set by hand replaces any gradient, and is for light and dark.
+   private setFineTune_(values: ThemeValues) {
+     const incognito = Object.keys(values).every(k => k.includes('incognito'));
+     this.setThemePrefs_(incognito ? values : {
+       ...values,
+       'wren.theme.gradient': '',
+       'wren.theme.enabled': true,
++      'wren.theme.versions': '',
+     });
+   }
+ 
+@@ -269,16 +204,11 @@
+     return swatch ? swatch.name : 'custom';
+   }
+ 
+-  protected activePreset_(): string {
+-    if (this.themePrefs_['wren.theme.enabled'] !== true ||
+-        this.stops_().length) {
+-      return '';
+-    }
+-    return this.themePresets_
+-               .find(p => this.themeColors_.every(
+-                         c => p.values[c.pref] === this.themeColor_(c.pref)))
+-               ?.name ??
+-        '';
++  protected activeTheme_(): string {
++    return this.themePrefs_['wren.theme.enabled'] !== true ||
++            this.stops_().length ?
++        '' :
++        themeInUse(this.themePrefs_);
+   }
+ 
+   protected pickedLabel_(): string {
+@@ -289,7 +219,7 @@
+       case 'custom':
+         return 'Your own colours';
+       case '':
+-        return this.activePreset_() || 'Fine-tuned colours';
++        return this.activeTheme_() || 'Fine-tuned colours';
+       default:
+         return picked;
+     }
+@@ -304,14 +234,16 @@
+     const name = (e.currentTarget as HTMLElement).dataset['swatch']!;
+     this.editingCustom_ = name === 'custom';
+     if (name === 'system') {
+-      this.setThemePrefs_(
+-          {'wren.theme.enabled': false, 'wren.theme.gradient': ''});
++      this.setThemePrefs_({
++        'wren.theme.enabled': false,
++        'wren.theme.gradient': '',
++        'wren.theme.versions': '',
++      });
+     } else if (name === 'custom') {
+       this.setCustom_(this.customColours_);
+     } else {
+       const swatch = SWATCHES.find(s => s.name === name)!;
+-      this.setThemePrefs_(gradientValues(
+-          swatchStops(swatch.hex, this.darkQuery_.matches), swatch.hex));
++      this.setThemePrefs_(swatchValues(swatch.hex, this.darkQuery_.matches));
+     }
+   }
+ 
+@@ -414,15 +346,9 @@
+       'helium.browser.zen_mode_sidebar_pinned': 'zenModeSidebarPinnedPref_',
+     });
+     this.loadThemePrefs_();
+-    // A swatch is made for light or dark, so it is made again on a change.
+-    this.darkQuery_.addEventListener('change', () => {
+-      const swatch = SWATCHES.find(s => s.name === this.picked_());
+-      if (swatch) {
+-        this.setThemePrefs_(gradientValues(
+-            swatchStops(swatch.hex, this.darkQuery_.matches), swatch.hex));
+-      }
+-      this.requestUpdate();
+-    });
++    // The browser puts the theme's other version in use by itself; only the
++    // dots and the preview here need drawing again.
++    this.darkQuery_.addEventListener('change', () => this.requestUpdate());
+     chrome.settingsPrivate.onPrefsChanged.addListener(prefs => {
+       if (prefs.some(
+               p => SettingsAppearanceLayoutPageElement.themePrefKeys_.includes(
+--- a/chrome/browser/resources/settings/appearance_page/wren_palette.ts
++++ b/chrome/browser/resources/settings/appearance_page/wren_palette.ts
+@@ -3,11 +3,116 @@
+ // found in the LICENSE file.
+ 
+ // Wren: the theme picker's colours, the same as in setup
+-// (components/helium_onboarding/src/lib/look.ts); keep the two in step.
++// (components/helium_onboarding/src/lib/themes.ts); keep the two in step.
+ 
+ export type ThemeValue = string|number|boolean;
+ export type ThemeValues = Record<string, ThemeValue>;
+ 
++// Every Wren theme, each with a light and a dark version. The same list is in
++// setup (components/helium_onboarding/src/lib/themes.ts), in Settings
++// (settings/appearance_page/wren_palette.ts) and in the Customise panel
++// (side_panel/customize_chrome/wren_theme.ts); keep the three in step.
++interface Version {
++  background: string;
++  foreground: string;
++  highlight: string;
++  accent: string;
++  contrast: number;
++}
++
++export interface WrenTheme {
++  name: string;
++  coloringMode: number;
++  fromPage: boolean;
++  light: Version;
++  dark: Version;
++}
++
++function version(
++    background: string, foreground: string, highlight: string, accent: string,
++    contrast: number): Version {
++  return {background, foreground, highlight, accent, contrast};
++}
++
++export const WREN_THEMES: WrenTheme[] = [
++  {
++    name: 'Eurasian',
++    coloringMode: 0,
++    fromPage: false,
++    light: version('#faf6f0', '#2e2418', '#9a5b2e', '#e9dfd2', 1),
++    dark: version('#2a211a', '#f1e7da', '#e0a871', '#3b2e23', 4),
++  },
++  {
++    name: 'Cactus',
++    coloringMode: 1,
++    fromPage: false,
++    light: version('#f7f0e4', '#2a241c', '#b4532a', '#6b5640', 2),
++    dark: version('#201f17', '#f3ecd9', '#df8e55', '#2c2a1e', 4),
++  },
++  {
++    name: 'Dusk',
++    coloringMode: 0,
++    fromPage: false,
++    light: version('#fbf1ea', '#3a2418', '#b5532a', '#efd3c2', 1),
++    dark: version('#201a15', '#f3ebe2', '#d39a63', '#15110e', 4),
++  },
++  {
++    name: 'Fairy',
++    coloringMode: 2,
++    fromPage: false,
++    light: version('#f4f7ff', '#14264a', '#1d5fd6', '#1d5fd6', 2),
++    dark: version('#151c2a', '#eaf1ff', '#7db8ff', '#1d5fd6', 4),
++  },
++  {
++    name: 'Dark-Side',
++    coloringMode: 2,
++    fromPage: true,
++    light: version('#f5f5f5', '#161616', '#006ed7', '#c91616', 2),
++    dark: version('#242424', '#ffffff', '#006ed7', '#c91616', 4),
++  },
++];
++
++// The settings that differ between a theme's light and dark version. They are
++// saved together as 'wren.theme.versions', and the browser puts the right one
++// in use (chrome/browser/ui/color/wren_theme.cc).
++function versionValues(theme: WrenTheme, dark: boolean): ThemeValues {
++  const v = dark ? theme.dark : theme.light;
++  return {
++    'wren.theme.background': v.background,
++    'wren.theme.foreground': v.foreground,
++    'wren.theme.highlight': v.highlight,
++    'wren.theme.accent': v.accent,
++    'wren.theme.contrast': v.contrast,
++    'wren.theme.gradient': '',
++  };
++}
++
++export function themeValues(theme: WrenTheme, dark: boolean): ThemeValues {
++  return {
++    ...versionValues(theme, dark),
++    'wren.theme.coloring_mode': theme.coloringMode,
++    'wren.theme.accent_from_page': theme.fromPage,
++    'wren.theme.accent_saturation_limit': 100,
++    'wren.theme.enabled': true,
++    // Last, so the browser checks the finished theme.
++    'wren.theme.versions': JSON.stringify({
++      light: versionValues(theme, false),
++      dark: versionValues(theme, true),
++    }),
++  };
++}
++
++// The Wren theme whose light or dark version these settings hold, if any.
++export function themeInUse(prefs: ThemeValues): string {
++  const theme = WREN_THEMES.find(
++      t => [t.light, t.dark].some(
++          v => prefs['wren.theme.background'] === v.background &&
++              prefs['wren.theme.foreground'] === v.foreground &&
++              prefs['wren.theme.highlight'] === v.highlight &&
++              prefs['wren.theme.accent'] === v.accent));
++  return theme ? theme.name : '';
++}
++
+ // Ardia's profile colours (crates/ardia-theme/src/tokens.rs, Apache-2.0).
+ export const SWATCHES = [
+   {name: 'Plum', hex: '#c07a98'},
+@@ -91,7 +196,7 @@
+ 
+ // The settings for a gradient. The window and toolbar take its average, which
+ // is also how the browser knows the gradient is still wanted.
+-export function gradientValues(stops: string[], accent: string): ThemeValues {
++function blendValues(stops: string[], accent: string): ThemeValues {
+   const base = average(stops);
+   const dark = isDark(base);
+   // Pages and menus only get a hint of the colour; the window has it in full.
+@@ -102,14 +207,37 @@
+     'wren.theme.foreground': dark ? '#f4f4f4' : '#1e1e1e',
+     'wren.theme.highlight': readable(accent, page),
+     'wren.theme.accent': base,
+-    'wren.theme.coloring_mode': 3,
+-    'wren.theme.accent_saturation_limit': 100,
+     'wren.theme.contrast': 2,
+     'wren.theme.gradient': stops.join(','),
+-    'wren.theme.enabled': true,
+   };
+ }
+ 
++const BLEND: ThemeValues = {
++  'wren.theme.coloring_mode': 3,
++  'wren.theme.accent_saturation_limit': 100,
++  'wren.theme.enabled': true,
++};
++
++// Colours picked by hand stay as they are in light and dark.
++export function gradientValues(stops: string[], accent: string): ThemeValues {
++  return {
++    ...blendValues(stops, accent),
++    ...BLEND,
++    'wren.theme.versions': '',
++  };
++}
++
++// A swatch has a light and a dark version, like the Wren themes.
++export function swatchValues(hex: string, dark: boolean): ThemeValues {
++  const light = blendValues(swatchStops(hex, false), hex);
++  const night = blendValues(swatchStops(hex, true), hex);
++  return {
++    ...(dark ? night : light),
++    ...BLEND,
++    'wren.theme.versions': JSON.stringify({light, dark: night}),
++  };
++}
++
+ // The saved gradient's stops, or none when another colour has replaced it.
+ export function savedStops(prefs: ThemeValues): string[] {
+   const stops = String(prefs['wren.theme.gradient'] ?? '')
+--- a/chrome/browser/resources/side_panel/customize_chrome/wren_theme.html.ts
++++ b/chrome/browser/resources/side_panel/customize_chrome/wren_theme.html.ts
+@@ -18,20 +18,20 @@
+   </cr-toggle>
+ </div>
+ <div id="presets" ?inert="${!this.isEnabled_()}" ?dimmed="${!this.isEnabled_()}">
+-  ${this.presets_.map(preset => html`
+-    <button class="preset" data-preset="${preset.name}"
+-        aria-pressed="${this.isPresetActive_(preset)}"
+-        @click="${this.onPresetClick_}" title="${preset.name}">
++  ${this.themes_.map(theme => html`
++    <button class="preset" data-theme="${theme.name}"
++        aria-pressed="${this.isActive_(theme)}"
++        @click="${this.onThemeClick_}" title="${theme.name}">
+       <span class="preset-swatch" aria-hidden="true"
+-          style="background:${preset.values['wren.theme.background']}">
++          style="background:${this.shown_(theme).background}">
+         <span class="preset-dot"
+-            style="background:${preset.values['wren.theme.highlight']}">
++            style="background:${this.shown_(theme).highlight}">
+         </span>
+         <span class="preset-dot"
+-            style="background:${preset.values['wren.theme.accent']}">
++            style="background:${this.shown_(theme).accent}">
+         </span>
+       </span>
+-      <span class="preset-name">${preset.name}</span>
++      <span class="preset-name">${theme.name}</span>
+     </button>
+   `)}
+ </div>
+--- a/chrome/browser/resources/side_panel/customize_chrome/wren_theme.ts
++++ b/chrome/browser/resources/side_panel/customize_chrome/wren_theme.ts
+@@ -17,84 +17,114 @@
+ import {getCss} from './wren_theme.css.js';
+ import {getHtml} from './wren_theme.html.js';
+ 
+-type ThemeValue = string|number|boolean;
++export type ThemeValue = string|number|boolean;
++export type ThemeValues = Record<string, ThemeValue>;
+ 
+-export interface WrenThemePreset {
++// Every Wren theme, each with a light and a dark version. The same list is in
++// setup (components/helium_onboarding/src/lib/themes.ts), in Settings
++// (settings/appearance_page/wren_palette.ts) and in the Customise panel
++// (side_panel/customize_chrome/wren_theme.ts); keep the three in step.
++interface Version {
++  background: string;
++  foreground: string;
++  highlight: string;
++  accent: string;
++  contrast: number;
++}
++
++export interface WrenTheme {
+   name: string;
+-  values: Record<string, ThemeValue>;
++  coloringMode: number;
++  fromPage: boolean;
++  light: Version;
++  dark: Version;
+ }
+ 
+-// The same presets as Settings > Appearance > Theme
+-// (settings/appearance_page/appearance_layout_page.ts); keep the two lists
+-// in step.
+-export const WREN_THEME_PRESETS: WrenThemePreset[] = [
++function version(
++    background: string, foreground: string, highlight: string, accent: string,
++    contrast: number): Version {
++  return {background, foreground, highlight, accent, contrast};
++}
++
++export const WREN_THEMES: WrenTheme[] = [
+   {
+-    name: 'Dark-Side',
+-    values: {
+-      'wren.theme.background': '#242424',
+-      'wren.theme.foreground': '#ffffff',
+-      'wren.theme.highlight': '#006ed7',
+-      'wren.theme.accent': '#c91616',
+-      'wren.theme.coloring_mode': 2,
+-      'wren.theme.accent_from_page': true,
+-      'wren.theme.accent_saturation_limit': 100,
+-      'wren.theme.contrast': 5,
+-    },
++    name: 'Eurasian',
++    coloringMode: 0,
++    fromPage: false,
++    light: version('#faf6f0', '#2e2418', '#9a5b2e', '#e9dfd2', 1),
++    dark: version('#2a211a', '#f1e7da', '#e0a871', '#3b2e23', 4),
+   },
+   {
+-    name: 'Eurasian Wren',
+-    values: {
+-      'wren.theme.background': '#faf6f0',
+-      'wren.theme.foreground': '#2e2418',
+-      'wren.theme.highlight': '#9a5b2e',
+-      'wren.theme.accent': '#e9dfd2',
+-      'wren.theme.coloring_mode': 0,
+-      'wren.theme.accent_from_page': false,
+-      'wren.theme.accent_saturation_limit': 100,
+-      'wren.theme.contrast': 1,
+-    },
++    name: 'Cactus',
++    coloringMode: 1,
++    fromPage: false,
++    light: version('#f7f0e4', '#2a241c', '#b4532a', '#6b5640', 2),
++    dark: version('#201f17', '#f3ecd9', '#df8e55', '#2c2a1e', 4),
+   },
+   {
+-    name: 'Cactus Wren',
+-    values: {
+-      'wren.theme.background': '#f7f0e4',
+-      'wren.theme.foreground': '#2a241c',
+-      'wren.theme.highlight': '#b4532a',
+-      'wren.theme.accent': '#6b5640',
+-      'wren.theme.coloring_mode': 1,
+-      'wren.theme.accent_from_page': false,
+-      'wren.theme.accent_saturation_limit': 100,
+-      'wren.theme.contrast': 2,
+-    },
++    name: 'Dusk',
++    coloringMode: 0,
++    fromPage: false,
++    light: version('#fbf1ea', '#3a2418', '#b5532a', '#efd3c2', 1),
++    dark: version('#201a15', '#f3ebe2', '#d39a63', '#15110e', 4),
+   },
+   {
+-    name: 'Dusk Wren',
+-    values: {
+-      'wren.theme.background': '#201a15',
+-      'wren.theme.foreground': '#f3ebe2',
+-      'wren.theme.highlight': '#d39a63',
+-      'wren.theme.accent': '#15110e',
+-      'wren.theme.coloring_mode': 0,
+-      'wren.theme.accent_from_page': false,
+-      'wren.theme.accent_saturation_limit': 100,
+-      'wren.theme.contrast': 4,
+-    },
++    name: 'Fairy',
++    coloringMode: 2,
++    fromPage: false,
++    light: version('#f4f7ff', '#14264a', '#1d5fd6', '#1d5fd6', 2),
++    dark: version('#151c2a', '#eaf1ff', '#7db8ff', '#1d5fd6', 4),
+   },
+   {
+-    name: 'Fairy Wren',
+-    values: {
+-      'wren.theme.background': '#151c2a',
+-      'wren.theme.foreground': '#eaf1ff',
+-      'wren.theme.highlight': '#7db8ff',
+-      'wren.theme.accent': '#1d5fd6',
+-      'wren.theme.coloring_mode': 2,
+-      'wren.theme.accent_from_page': false,
+-      'wren.theme.accent_saturation_limit': 100,
+-      'wren.theme.contrast': 4,
+-    },
++    name: 'Dark-Side',
++    coloringMode: 2,
++    fromPage: true,
++    light: version('#f5f5f5', '#161616', '#006ed7', '#c91616', 2),
++    dark: version('#242424', '#ffffff', '#006ed7', '#c91616', 4),
+   },
+ ];
+ 
++// The settings that differ between a theme's light and dark version. They are
++// saved together as 'wren.theme.versions', and the browser puts the right one
++// in use (chrome/browser/ui/color/wren_theme.cc).
++function versionValues(theme: WrenTheme, dark: boolean): ThemeValues {
++  const v = dark ? theme.dark : theme.light;
++  return {
++    'wren.theme.background': v.background,
++    'wren.theme.foreground': v.foreground,
++    'wren.theme.highlight': v.highlight,
++    'wren.theme.accent': v.accent,
++    'wren.theme.contrast': v.contrast,
++    'wren.theme.gradient': '',
++  };
++}
++
++export function themeValues(theme: WrenTheme, dark: boolean): ThemeValues {
++  return {
++    ...versionValues(theme, dark),
++    'wren.theme.coloring_mode': theme.coloringMode,
++    'wren.theme.accent_from_page': theme.fromPage,
++    'wren.theme.accent_saturation_limit': 100,
++    'wren.theme.enabled': true,
++    // Last, so the browser checks the finished theme.
++    'wren.theme.versions': JSON.stringify({
++      light: versionValues(theme, false),
++      dark: versionValues(theme, true),
++    }),
++  };
++}
++
++// The Wren theme whose light or dark version these settings hold, if any.
++export function themeInUse(prefs: ThemeValues): string {
++  const theme = WREN_THEMES.find(
++      t => [t.light, t.dark].some(
++          v => prefs['wren.theme.background'] === v.background &&
++              prefs['wren.theme.foreground'] === v.foreground &&
++              prefs['wren.theme.highlight'] === v.highlight &&
++              prefs['wren.theme.accent'] === v.accent));
++  return theme ? theme.name : '';
++}
++
+ export const WREN_THEME_COLORS = [
+   {pref: 'wren.theme.background', label: 'Background'},
+   {pref: 'wren.theme.foreground', label: 'Foreground'},
+@@ -148,14 +178,17 @@
+   }
+ 
+   protected accessor prefs_: Record<string, ThemeValue> = {};
+-  protected readonly presets_ = WREN_THEME_PRESETS;
++  protected readonly themes_ = WREN_THEMES;
+   protected readonly colors_ = WREN_THEME_COLORS;
+ 
+   private apiProxy_: BrowserProxy = browserProxyFactory.getInstance();
+   private listenerId_: number|null = null;
++  private readonly darkQuery_: MediaQueryList =
++      window.matchMedia('(prefers-color-scheme: dark)');
+ 
+   override connectedCallback() {
+     super.connectedCallback();
++    this.darkQuery_.addEventListener('change', this.onDarkChange_);
+     this.listenerId_ =
+         this.apiProxy_.callbackRouter.wrenThemeChanged.addListener(
+             (prefs: DictionaryValue) => this.setPrefs_(prefs));
+@@ -167,8 +200,13 @@
+     super.disconnectedCallback();
+     assert(this.listenerId_);
+     this.apiProxy_.callbackRouter.removeListener(this.listenerId_);
++    this.darkQuery_.removeEventListener('change', this.onDarkChange_);
+   }
+ 
++  private onDarkChange_ = () => {
++    this.requestUpdate();
++  };
++
+   private setPrefs_(prefs: DictionaryValue) {
+     const next: Record<string, ThemeValue> = {};
+     for (const [key, value] of Object.entries(prefs.storage)) {
+@@ -200,25 +238,27 @@
+     return typeof value === 'number' ? value : 0;
+   }
+ 
+-  protected isPresetActive_(preset: WrenThemePreset): boolean {
+-    return this.isEnabled_() &&
+-        WREN_THEME_COLORS.every(
+-            c => String(preset.values[c.pref]).toLowerCase() ===
+-                this.color_(c.pref).toLowerCase());
++  protected isActive_(theme: WrenTheme): boolean {
++    return this.isEnabled_() && themeInUse(this.prefs_) === theme.name;
+   }
+ 
++  // Shown in its light or dark version, as Wren is now.
++  protected shown_(theme: WrenTheme): Version {
++    return this.darkQuery_.matches ? theme.dark : theme.light;
++  }
++
+   protected onEnabledChange_(e: CustomEvent<boolean>) {
+     this.set_('wren.theme.enabled', e.detail);
+   }
+ 
+-  protected onPresetClick_(e: Event) {
+-    const name = (e.currentTarget as HTMLElement).dataset['preset'];
+-    const preset = this.presets_.find(p => p.name === name);
+-    if (!preset) {
++  protected onThemeClick_(e: Event) {
++    const name = (e.currentTarget as HTMLElement).dataset['theme'];
++    const theme = this.themes_.find(t => t.name === name);
++    if (!theme) {
+       return;
+     }
+-    this.set_('wren.theme.enabled', true);
+-    for (const [key, value] of Object.entries(preset.values)) {
++    for (const [key, value] of Object.entries(
++             themeValues(theme, this.darkQuery_.matches))) {
+       this.set_(key, value);
+     }
+   }
+@@ -228,6 +268,8 @@
+     const pref = input.dataset['pref'];
+     if (pref) {
+       this.set_(pref, input.value);
++      // A colour set by hand is for light and dark.
++      this.set_('wren.theme.versions', '');
+     }
+   }
+ 
 --- a/chrome/browser/ui/browser_ui_prefs.cc
 +++ b/chrome/browser/ui/browser_ui_prefs.cc
 @@ -130,6 +130,8 @@
@@ -163,6 +899,113 @@
                Item().is_separator(),
                Item(IDS_STOP_MENU_MAC)
                    .command_id(IDC_STOP),
+--- a/chrome/browser/ui/color/wren_theme.cc
++++ b/chrome/browser/ui/color/wren_theme.cc
+@@ -11,9 +11,12 @@
+ #include <tuple>
+ #include <vector>
+ 
++#include "base/auto_reset.h"
++#include "base/json/json_reader.h"
+ #include "base/no_destructor.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
++#include "base/values.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "components/pref_registry/pref_registry_syncable.h"
+ #include "components/prefs/pref_service.h"
+@@ -27,6 +30,21 @@
+ 
+ namespace {
+ 
++// What may differ between a theme's light and dark version.
++constexpr const char* kVersionedPrefs[] = {
++    kBackground, kForeground, kHighlight, kAccent, kContrast, kGradient,
++};
++
++bool g_changing_version = false;
++
++// Whether `version` is what the settings hold now.
++bool IsInUse(const PrefService& prefs, const base::DictValue& version) {
++  return std::ranges::all_of(kVersionedPrefs, [&](const char* key) {
++    const base::Value* const value = version.Find(key);
++    return !value || *value == prefs.GetValue(key);
++  });
++}
++
+ SkColor ParseColor(const std::string& text, SkColor fallback) {
+   std::string hex = text;
+   if (!hex.empty() && hex[0] == '#') {
+@@ -254,8 +272,40 @@
+   registry->RegisterStringPref(kGradient, "");
+   registry->RegisterIntegerPref(kGradientAngle, 135);
+   registry->RegisterStringPref(kTexture, "grain");
++  registry->RegisterStringPref(kVersions, "");
++}
++
++bool FollowColorScheme(PrefService& prefs, bool dark) {
++  const std::string& saved = prefs.GetString(kVersions);
++  if (saved.empty() || !prefs.GetBoolean(kEnabled)) {
++    return false;
++  }
++  const std::optional<base::DictValue> versions =
++      base::JSONReader::ReadDict(saved, base::JSON_PARSE_RFC);
++  if (!versions) {
++    return false;
++  }
++  const base::DictValue* const wanted =
++      versions->FindDict(dark ? "dark" : "light");
++  const base::DictValue* const other =
++      versions->FindDict(dark ? "light" : "dark");
++  if (!wanted || !other || IsInUse(prefs, *wanted) || !IsInUse(prefs, *other)) {
++    return false;
++  }
++  base::AutoReset<bool> changing(&g_changing_version, true);
++  for (const char* key : kVersionedPrefs) {
++    const base::Value* const value = wanted->Find(key);
++    if (value && value->type() == prefs.GetValue(key).type()) {
++      prefs.Set(key, *value);
++    }
++  }
++  return true;
+ }
+ 
++bool IsChangingVersion() {
++  return g_changing_version;
++}
++
+ bool WantsPageAccent(const PrefService& prefs, bool incognito) {
+   // Incognito keeps its own colours and never borrows from pages.
+   return !incognito && prefs.GetBoolean(kEnabled) &&
+--- a/chrome/browser/ui/color/wren_theme.h
++++ b/chrome/browser/ui/color/wren_theme.h
+@@ -54,6 +54,11 @@
+ inline constexpr char kGradientAngle[] = "wren.theme.gradient_angle";
+ // Texture over the gradient: "", "grain", "sand", "denim" or "tweed".
+ inline constexpr char kTexture[] = "wren.theme.texture";
++// The theme's light and dark versions, for one that follows light or dark:
++// {"light": {"wren.theme.background": "#faf6f0", ...}, "dark": {...}} as
++// JSON, or empty for a theme that is the same in both. The settings above
++// always hold the version in use.
++inline constexpr char kVersions[] = "wren.theme.versions";
+ 
+ inline constexpr const char* kAllPrefs[] = {
+     kEnabled,          kBackground,          kForeground,
+@@ -83,6 +88,14 @@
+                                   bool incognito,
+                                   std::optional<SkColor> page_accent);
+ 
++// Puts the theme's light or dark version in use. Does nothing when the theme
++// has no versions, or when its colours were changed by hand since: those are
++// kept as they are. Returns whether anything changed.
++bool FollowColorScheme(PrefService& prefs, bool dark);
++
++// True while FollowColorScheme() is part-way through the settings.
++bool IsChangingVersion();
++
+ // Whether the theme for this window wants the page's colour.
+ bool WantsPageAccent(const PrefService& prefs, bool incognito);
+ 
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
 @@ -17,6 +17,7 @@
@@ -755,6 +1598,124 @@
  };
  
  #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_WINDOWS_CAPTION_BUTTON_H_
+--- a/chrome/browser/ui/views/frame/wren_window_theme.cc
++++ b/chrome/browser/ui/views/frame/wren_window_theme.cc
+@@ -7,10 +7,13 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/functional/bind.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/themes/theme_service.h"
++#include "chrome/browser/themes/theme_service_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/tab_ui_helper.h"
+ #include "chrome/browser/ui/tabs/tab_change_type.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/web_contents.h"
+@@ -36,15 +39,36 @@
+         pref, base::BindRepeating(&WrenWindowTheme::Update,
+                                   base::Unretained(this)));
+   }
++  for (const char* pref : {wren_theme::kVersions, prefs::kBrowserColorScheme}) {
++    pref_change_registrar_.Add(
++        pref, base::BindRepeating(&WrenWindowTheme::FollowColorScheme,
++                                  base::Unretained(this)));
++  }
++  native_theme_observation_.Observe(ui::NativeTheme::GetInstanceForNativeUi());
+   browser_->GetTabStripModel()->AddObserver(this);
+   if (tabs::TabInterface* tab = browser_->GetTabStripModel()->GetActiveTab()) {
+     Observe(tab->GetContents());
+   }
+-  Update();
++  FollowColorScheme();
+ }
+ 
+ WrenWindowTheme::~WrenWindowTheme() = default;
+ 
++void WrenWindowTheme::FollowColorScheme() {
++  Profile* const profile = browser_->GetProfile();
++  const ThemeService* const themes = ThemeServiceFactory::GetForProfile(profile);
++  // Incognito windows have their own colours.
++  if (themes && !profile->IsOffTheRecord()) {
++    wren_theme::FollowColorScheme(*profile->GetPrefs(),
++                                  themes->BrowserUsesDarkColors());
++  }
++  Update();
++}
++
++void WrenWindowTheme::OnNativeThemeUpdated(ui::NativeTheme* observed_theme) {
++  FollowColorScheme();
++}
++
+ std::optional<SkColor> WrenWindowTheme::PageAccent() {
+   content::WebContents* contents = web_contents();
+   if (!contents) {
+@@ -77,6 +101,9 @@
+ }
+ 
+ void WrenWindowTheme::Update() {
++  if (wren_theme::IsChangingVersion()) {
++    return;  // Once at the end is enough.
++  }
+   const PrefService& prefs = *browser_->GetProfile()->GetPrefs();
+   const bool incognito = browser_->GetProfile()->IsIncognitoProfile();
+ 
+--- a/chrome/browser/ui/views/frame/wren_window_theme.h
++++ b/chrome/browser/ui/views/frame/wren_window_theme.h
+@@ -11,11 +11,14 @@
+ #include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/scoped_refptr.h"
++#include "base/scoped_observation.h"
+ #include "chrome/browser/ui/color/wren_theme.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+ #include "components/prefs/pref_change_registrar.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "ui/color/color_provider_key.h"
++#include "ui/native_theme/native_theme.h"
++#include "ui/native_theme/native_theme_observer.h"
+ 
+ class BrowserWindowInterface;
+ 
+@@ -23,9 +26,11 @@
+ // tells the window to recolour when it changes: when theme settings change,
+ // and, if the accent comes from the page, when the active tab or its colour
+ // changes. The page colour is the page's theme-color, or else the main colour
+-// of its favicon.
++// of its favicon. A theme with a light and a dark version changes over when
++// Wren or the system does.
+ class WrenWindowTheme : public TabStripModelObserver,
+-                        public content::WebContentsObserver {
++                        public content::WebContentsObserver,
++                        public ui::NativeThemeObserver {
+  public:
+   WrenWindowTheme(BrowserWindowInterface* browser,
+                   base::RepeatingClosure on_changed);
+@@ -43,6 +48,7 @@
+ 
+  private:
+   void Update();
++  void FollowColorScheme();
+   std::optional<SkColor> PageAccent();
+ 
+   // TabStripModelObserver:
+@@ -56,9 +62,14 @@
+   // content::WebContentsObserver:
+   void DidChangeThemeColor() override;
+ 
++  // ui::NativeThemeObserver:
++  void OnNativeThemeUpdated(ui::NativeTheme* observed_theme) override;
++
+   raw_ptr<BrowserWindowInterface> browser_;
+   base::RepeatingClosure on_changed_;
+   PrefChangeRegistrar pref_change_registrar_;
++  base::ScopedObservation<ui::NativeTheme, ui::NativeThemeObserver>
++      native_theme_observation_{this};
+   std::optional<wren_theme::Spec> spec_;
+   scoped_refptr<ui::ColorProviderKey::ThemeInitializerSupplier> supplier_;
+   bool is_dark_ = false;
 --- a/chrome/browser/ui/views/location_bar/BUILD.gn
 +++ b/chrome/browser/ui/views/location_bar/BUILD.gn
 @@ -98,6 +98,8 @@
@@ -1121,6 +2082,46 @@
    void UpdateFooterVisibility() override;
    void OnModulesLoadedWithData(
        const std::vector<std::string>& module_ids) override;
+--- a/chrome/browser/ui/webui/onboarding/onboarding_handler.cc
++++ b/chrome/browser/ui/webui/onboarding/onboarding_handler.cc
+@@ -47,6 +47,9 @@
+   pref_change_registrar_.Init(pref_service_);
+ 
+   for (const auto [key, _] : GetPreferencesDict()) {
++    if (!pref_service_->FindPreference(prefs::kHeliumPrefPrefix + key)) {
++      continue;  // Wren's own, below.
++    }
+     pref_change_registrar_.Add(
+         prefs::kHeliumPrefPrefix + key,
+         base::BindRepeating(&OnboardingMessageHandler::OnPreferencesChanged,
+@@ -71,6 +74,16 @@
+                value.Clone());
+   }
+ 
++  // Wren: the theme in use, so setup starts from it when it is opened again.
++  for (const char* key :
++       {"wren.theme.enabled", "wren.theme.background", "wren.theme.accent",
++        "wren.theme.gradient", "wren.theme.gradient_angle",
++        "wren.theme.texture", "browser.theme.color_scheme2"}) {
++    if (const auto* pref = pref_service_->FindPreference(key)) {
++      output.Set(key, pref->GetValue()->Clone());
++    }
++  }
++
+   return output;
+ }
+ 
+--- a/chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_page_handler.cc
++++ b/chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_page_handler.cc
+@@ -93,6 +93,8 @@
+     "wren.theme.accent_saturation_limit",
+     "wren.theme.contrast",
+     "wren.theme.corner_radius",
++    "wren.theme.gradient",
++    "wren.theme.versions",
+ };
+ 
+ base::DictValue WrenThemePrefsToDict(PrefService* prefs) {
 --- a/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
 +++ b/components/remote_cocoa/app_shim/browser_native_widget_window_mac.h
 @@ -28,6 +28,11 @@

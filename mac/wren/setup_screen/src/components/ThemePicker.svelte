@@ -1,109 +1,150 @@
 <script lang="ts">
-    // Wren: a theme picker after Ardia's: its preset colours, and a custom
-    // editor with up to three colours, a direction and a texture. The
-    // window beside it shows the result, and the browser changes with it.
+    // Wren: one theme picker. The Wren themes come first, each made for light
+    // and for dark; "Make your own" holds the plain colours, and behind
+    // "Fine-tune" its colours, direction and texture. The list is
+    // lib/themes.ts, the same as in Settings and the Customise panel.
+    import { untrack } from "svelte";
     import {
-        angle, customColours, editCustom, isDark, mix, pickAngle, pickTexture,
-        pickTheme, presets, texture, textures, theme,
+        angle, angles, birds, colours, customColours, editCustom, isOwn, mix,
+        mode, pickAngle, pickOwn, pickTexture, pickTheme, stops, texture,
+        textures, theme,
     } from "../lib/look";
+    import { startFineTune } from "../lib/deeplink";
 
-    const angles = [0, 45, 90, 135, 180, 225, 270, 315];
-    const isPreset = (name: string) =>
+    let fineTune = $state(untrack(() => startFineTune));
+
+    const isBird = (name: string) =>
+        $theme.kind === "look" && $theme.name === name;
+    const isColour = (name: string) =>
         $theme.kind === "preset" && $theme.name === name;
     const caption = $derived.by(() => {
+        const version = $mode === "dark" ? "dark" : "light";
         switch ($theme.kind) {
-            case "system": return "System colours";
-            case "custom": return "Your own colours";
-            case "look": return $theme.name === "Dark-Side"
-                ? $theme.name : `${$theme.name} Wren`;
-            case "preset": return `${$theme.name}, ${$isDark ? "dark" : "light"}`;
+            case "look": {
+                const bird = birds.find(b => b.name === $theme.name);
+                return `${$theme.name}, ${version}. ${bird?.blurb ?? ""}.`;
+            }
+            case "preset": return `Your own: ${$theme.name}, ${version}.`;
+            case "custom": return "Your own colours.";
+            default: return "The colours you have now.";
         }
     });
+    // What the colour wells show: the colours in use right now.
+    const wells = $derived($theme.kind === "custom" ? $customColours : $stops);
+    const ownSample = $derived($isOwn && $stops.length
+        ? `linear-gradient(${$angle}deg, ${
+            ($stops.length === 1 ? [$stops[0], $stops[0]] : $stops).join(", ")})`
+        : null);
 </script>
 
 <div class="picker">
-    <div class="swatches" role="radiogroup" aria-label="Theme colour">
-        <button
-            class="swatch system"
-            role="radio"
-            aria-checked={$theme.kind === "system"}
-            title="System colours"
-            aria-label="System colours"
-            onclick={() => pickTheme({ kind: "system" })}
-        ></button>
-        {#each presets as preset}
+    <div class="themes" role="radiogroup" aria-label="Theme">
+        {#each birds as bird}
+            {@const v = bird[$mode]}
             <button
-                class="swatch"
+                class="choice theme"
+                class:selected={isBird(bird.name)}
                 role="radio"
-                aria-checked={isPreset(preset.name)}
-                style:background={preset.hex}
-                title={preset.name}
-                aria-label={preset.name}
-                onclick={() => pickTheme({ kind: "preset", name: preset.name })}
-            ></button>
+                aria-checked={isBird(bird.name)}
+                onclick={() => pickTheme({ kind: "look", name: bird.name })}
+            >
+                <span class="sample" style:background={v.frame}>
+                    <i class="bar" style:background={v.bar}></i>
+                    <i class="dot" style:background={v.highlight}></i>
+                    <i class="page" style:background={v.page}></i>
+                </span>
+                {bird.name}
+            </button>
         {/each}
         <button
-            class="swatch custom"
+            class="choice theme"
+            class:selected={$isOwn}
             role="radio"
-            aria-checked={$theme.kind === "custom"}
-            title="Your own colours"
-            aria-label="Your own colours"
-            onclick={() => pickTheme({ kind: "custom" })}
-        ></button>
+            aria-checked={$isOwn}
+            onclick={pickOwn}
+        >
+            <span class="sample own" style:background={ownSample}>
+                <i class="bar"></i>
+                <i class="page"></i>
+            </span>
+            Make your own
+        </button>
     </div>
     <div class="caption" aria-live="polite">{caption}</div>
 
-    {#if $theme.kind === "custom"}
-        <div class="row">
-            <span class="label">Colours</span>
-            {#each $customColours as colour, i}
-                <input
-                    type="color"
-                    value={colour}
-                    aria-label={`Colour ${i + 1}`}
-                    oninput={(event) => editCustom($customColours.map((old, at) =>
-                        at === i ? event.currentTarget.value : old))}
-                />
-            {/each}
-            {#if $customColours.length < 3}
-                <button class="pill" onclick={() => editCustom([
-                    ...$customColours,
-                    mix($customColours[$customColours.length - 1], "#ffffff", 0.3),
-                ])}>Add</button>
-            {/if}
-            {#if $customColours.length > 1}
-                <button class="pill"
-                    onclick={() => editCustom($customColours.slice(0, -1))}
-                >Remove</button>
-            {/if}
-        </div>
-        <div class="row">
-            <span class="label">Direction</span>
-            <div class="dials">
-                {#each angles as degrees}
+    {#if $isOwn}
+        <div class="own-tools">
+            <div class="swatches" role="radiogroup" aria-label="Colour">
+                {#each colours as colour}
                     <button
-                        class="pill dial"
-                        class:selected={$angle === degrees}
-                        aria-pressed={$angle === degrees}
-                        aria-label={`${degrees} degrees`}
-                        onclick={() => pickAngle(degrees)}
-                    ><span style:transform={`rotate(${degrees}deg)`}>↑</span></button>
+                        class="swatch"
+                        role="radio"
+                        aria-checked={isColour(colour.name)}
+                        style:background={colour.hex}
+                        title={colour.name}
+                        aria-label={colour.name}
+                        onclick={() => pickTheme({ kind: "preset", name: colour.name })}
+                    ></button>
                 {/each}
-            </div>
-        </div>
-    {/if}
-
-    {#if $theme.kind === "custom" || $theme.kind === "preset"}
-        <div class="row">
-            <span class="label">Texture</span>
-            {#each textures as item}
                 <button
-                    class="pill"
-                    class:selected={$texture === item.value}
-                    aria-pressed={$texture === item.value}
-                    onclick={() => pickTexture(item.value)}
-                >{item.name}</button>
-            {/each}
+                    class="pill tune"
+                    class:selected={fineTune}
+                    aria-expanded={fineTune}
+                    onclick={() => (fineTune = !fineTune)}
+                >Fine-tune</button>
+            </div>
+
+            {#if fineTune}
+                <div class="fine">
+                    <div class="row">
+                        <span class="label">Colours</span>
+                        {#each wells as colour, i}
+                            <input
+                                type="color"
+                                value={colour}
+                                aria-label={`Colour ${i + 1}`}
+                                oninput={(event) => editCustom(wells.map((old, at) =>
+                                    at === i ? event.currentTarget.value : old))}
+                            />
+                        {/each}
+                        {#if wells.length < 3}
+                            <button class="pill" onclick={() => editCustom([
+                                ...wells, mix(wells[wells.length - 1], "#ffffff", 0.3),
+                            ])}>Add</button>
+                        {/if}
+                        {#if wells.length > 1}
+                            <button class="pill"
+                                onclick={() => editCustom(wells.slice(0, -1))}
+                            >Remove</button>
+                        {/if}
+                    </div>
+                    <div class="row">
+                        <span class="label">Direction</span>
+                        <div class="dials">
+                            {#each angles as degrees}
+                                <button
+                                    class="pill dial"
+                                    class:selected={$angle === degrees}
+                                    aria-pressed={$angle === degrees}
+                                    aria-label={`${degrees} degrees`}
+                                    onclick={() => pickAngle(degrees)}
+                                ><span style:transform={`rotate(${degrees}deg)`}>↑</span></button>
+                            {/each}
+                        </div>
+                    </div>
+                    <div class="row">
+                        <span class="label">Texture</span>
+                        {#each textures as item}
+                            <button
+                                class="pill"
+                                class:selected={$texture === item.value}
+                                aria-pressed={$texture === item.value}
+                                onclick={() => pickTexture(item.value)}
+                            >{item.name}</button>
+                        {/each}
+                    </div>
+                </div>
+            {/if}
         </div>
     {/if}
 </div>
@@ -112,47 +153,132 @@
     .picker {
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 9px;
     }
 
-    .swatches {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
+    .themes {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+    }
+    .theme {
+        flex-direction: column;
+        gap: 6px;
+        padding: 6px 6px 8px;
+        font-size: 13px;
     }
 
-    /* Helium's buttons are at least 38px tall, which made these oval. */
-    .swatch {
-        flex: none;
-        width: 26px;
-        height: 26px;
-        min-height: 0;
-        padding: 0;
+    /* A tiny window: the frame, its bar and the page. */
+    .sample {
+        position: relative;
+        width: 100%;
+        height: 46px;
+        overflow: hidden;
+        border-radius: 8px;
+        box-shadow: inset 0 0 0 1px var(--sample-edge);
+        transition: background-color 0.3s ease-out;
+    }
+    .sample .bar {
+        position: absolute;
+        left: 7px;
+        top: 7px;
+        width: 34%;
+        height: 8px;
+        border-radius: 4px;
+        transition: background-color 0.3s ease-out;
+    }
+    /* The theme's highlight colour: links, and what is selected. */
+    .sample .dot {
+        position: absolute;
+        right: 8px;
+        top: 7px;
+        width: 8px;
+        height: 8px;
         border-radius: 50%;
-        box-shadow: inset 0 0 0 1px rgba(60, 30, 10, 0.16);
-        transform: scale(0.92);
-        transition: transform 0.16s ease-out, box-shadow 0.16s;
+        transition: background-color 0.3s ease-out;
     }
-    .swatch:hover { transform: scale(1); }
-    .swatch[aria-checked="true"] {
-        transform: scale(1.06);
-        box-shadow:
-            0 0 0 2.5px var(--column-bg),
-            0 0 0 4.5px var(--primary);
+    .sample .page {
+        position: absolute;
+        left: 7px;
+        right: 0;
+        top: 21px;
+        bottom: 0;
+        border-top-left-radius: 6px;
+        box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+        transition: background-color 0.3s ease-out;
     }
-
-    .swatch.system {
-        background: linear-gradient(135deg, #f6f2ee 50%, #2a2623 50%);
+    .sample.own {
+        background: conic-gradient(from 210deg, #c1575c, #e3ac38, #3eb489,
+            #4691c3, #7873af, #c1575c);
     }
-    .swatch.custom {
-        background: conic-gradient(#c1575c, #e3ac38, #3eb489, #4691c3,
-            #7873af, #c1575c);
+    .sample.own .bar { background: rgba(255, 255, 255, 0.55); }
+    .sample.own .page { background: rgba(255, 255, 255, 0.82); }
+    :global(:root[data-scheme="dark"]) .sample.own .bar {
+        background: rgba(255, 255, 255, 0.22);
+    }
+    :global(:root[data-scheme="dark"]) .sample.own .page {
+        background: rgba(20, 16, 13, 0.72);
     }
 
     .caption {
         font-size: 13px;
         color: var(--secondary);
     }
+
+    .own-tools {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 12px;
+        border-radius: 13px;
+        background: var(--fill);
+        box-shadow: inset 0 0 0 1px var(--edge);
+        animation: rise 0.25s ease-out;
+    }
+    @keyframes rise {
+        from { opacity: 0; transform: translateY(6px); }
+    }
+
+    .swatches {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    /* Helium's buttons are at least 38px tall, which made these oval. */
+    .swatch {
+        flex: none;
+        width: 22px;
+        height: 22px;
+        min-height: 0;
+        padding: 0;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1px var(--sample-edge);
+        transform: scale(0.92);
+        transition: transform 0.16s ease-out, box-shadow 0.16s;
+    }
+    .swatch:hover { transform: scale(1); }
+    .swatch[aria-checked="true"] {
+        transform: scale(1.04);
+        box-shadow:
+            0 0 0 2.5px var(--fill),
+            0 0 0 4.5px var(--primary);
+    }
+    .tune {
+        flex: none;
+        margin-left: auto;
+        white-space: nowrap;
+        background-color: var(--column-bg);
+    }
+
+    .fine {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        animation: rise 0.25s ease-out;
+    }
+    .fine .pill { background-color: var(--column-bg); }
+    .fine .pill.selected { background-color: var(--picked); }
 
     .row {
         display: flex;
@@ -184,7 +310,11 @@
     }
     input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
     input[type="color"]::-webkit-color-swatch {
-        border: 1px solid var(--edge);
+        border: 1px solid var(--sample-edge);
         border-radius: 9px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .own-tools, .fine { animation: none; }
     }
 </style>

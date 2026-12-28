@@ -51,6 +51,8 @@ export default defineConfig({
     },
     build: {
         target: 'chrome140',
+        // Wren: a carried-on build must not pack an earlier setup's files too.
+        emptyOutDir: true,
         // Wren: the logos in src/assets go into the page as well; the browser has
         // room for only 48 files of setup's.
         assetsInlineLimit: (filename) => filename.endsWith('.svg')

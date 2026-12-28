@@ -1,11 +1,15 @@
 <script lang="ts">
     // Wren: the little Wren window beside the questions. It shows what is
     // chosen, not what is hovered, and moves between states instead of
-    // jumping, as Ardia's setup does.
-    import { comingFrom, currentPage } from "../lib/onboarding-flow";
+    // jumping. At the end of setup it grows to fill the screen, as the real
+    // window takes over.
+    import {
+        comingFrom, currentPage, launching, moreOpen,
+    } from "../lib/onboarding-flow";
     import { corners, isDark, layout, preview, siteTint } from "../lib/look";
     import { getKeyword, searchEngines } from "../lib/browser";
     import { apps, pickedApps } from "../lib/apps";
+    import { phase } from "../lib/bring";
     import { platform } from "../lib/platform";
     import { browserIcons, searchEngineIcons, siteIcons } from "../lib/nonfree-icons";
     import { browserIconMap } from "./BrowserProfileGroup.svelte";
@@ -23,23 +27,26 @@
     const tiles = $derived(apps.filter(app => $pickedApps.has(app.id)));
     const rows = $derived(Math.ceil(tiles.length / 4));
     const columns = $derived(Math.ceil(tiles.length / Math.max(rows, 1)));
+    const tileIcon = (id: string) =>
+        ($isDark && siteIcons[`${id}-dark`]) || siteIcons[id];
 
     const top = $derived($layout === 0);
-    const tinted = $derived($currentPage === "Look" && $siteTint === true);
+    // "Let sites tint the tab bar" shows what that means while it is open.
+    const tinted = $derived($moreOpen !== null && $siteTint === true);
     const frame = $derived(tinted
         ? ($isDark ? "#2c4a38" : "#a9cdb4") : $preview.frame);
     const ink = $derived(tinted
         ? ($isDark ? "#eef6f0" : "#17281d") : $preview.ink);
+    const barInk = $derived(tinted ? ink : $preview.barInk);
     const bar = $derived(tinted
         ? ($isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(255, 255, 255, 0.5)")
         : $preview.bar);
 
     const content = $derived.by(() => {
         switch ($currentPage) {
-            case "SearchEngine": return "search";
-            case "DataImport": return "import";
-            case "DefaultBrowser":
-            case "Finish": return "newtab";
+            case "Bring": return $comingFrom ? "import" : "site";
+            case "Search": return "search";
+            case "Ready": return "ready";
             default: return "site";
         }
     });
@@ -51,19 +58,33 @@
             browserIconMap[$comingFrom as keyof typeof browserIconMap];
         return key ? browserIcons[key] : undefined;
     });
+
+    // How much bigger the window must get to cover the whole screen.
+    let windowEl = $state<HTMLElement>();
+    let grow = $state(1);
+    $effect(() => {
+        if ($launching && windowEl) {
+            const box = windowEl.getBoundingClientRect();
+            grow = 1.03 * Math.max(
+                window.innerWidth / box.width, window.innerHeight / box.height);
+        }
+    });
 </script>
 
-<div class="stage" aria-hidden="true">
+<div class="stage" class:launching={$launching} aria-hidden="true">
     <div
         class="window"
         class:top
         class:windows={platform.is.windows}
         class:sharp={!$corners}
         class:dark={$isDark}
+        bind:this={windowEl}
         style:--ink={ink}
         style:--bar={bar}
+        style:--bar-ink={barInk}
         style:--rows={rows}
         style:--pins={Math.min(tiles.length, 6)}
+        style:--grow={grow}
     >
         {#key frame}
             <div class="frame" style:background={frame}></div>
@@ -85,8 +106,7 @@
         <div class="address"><b></b><span>Search or enter address</span></div>
         <div class="pins" style:--columns={columns}>
             {#each tiles as app (app.id)}
-                <i><img alt="" src={($isDark && siteIcons[`${app.id}-dark`])
-                    || siteIcons[app.id]} /></i>
+                <i><img alt="" src={tileIcon(app.id)} /></i>
             {/each}
         </div>
         {#each tabs as tab, i}
@@ -117,21 +137,39 @@
                                 {#if engineIcon}<img src={engineIcon} alt="" />{/if}
                             {/key}
                         </div>
-                        <div class="searchbox">{engine?.name ?? "Search"}</div>
+                        <div class="searchbox">
+                            {engine ? `Search with ${engine.name}` : "Search"}
+                        </div>
                     {:else if content === "import"}
-                        <div class="transfer">
-                            {#if sourceIcon}
-                                <img src={sourceIcon} alt="" />
-                            {:else}
-                                <span class="any"></span>
-                            {/if}
+                        <div class="transfer" class:done={$phase === "done"}
+                            class:busy={$phase === "bringing" || $phase === "looking"}>
+                            {#key sourceIcon}
+                                {#if sourceIcon}
+                                    <img src={sourceIcon} alt="" />
+                                {:else}
+                                    <span class="any"></span>
+                                {/if}
+                            {/key}
                             <div class="trail"><i></i><i></i><i></i></div>
                             <WrenIcon size="13cqw" />
                         </div>
+                        <div class="caption">
+                            {$phase === "done" ? "All here"
+                                : $phase === "bringing" ? "On their way…"
+                                : $phase === "looking" ? "Looking…"
+                                : "Ready when you are"}
+                        </div>
                     {:else}
-                        <div class="mark"><WrenLogo height="12cqw" /></div>
+                        <div class="mark"><WrenLogo height="13cqw" /></div>
+                        <div class="welcome">Welcome to Wren</div>
                         <div class="searchbox">Search or enter address</div>
-                        <div class="tiles"><i></i><i></i><i></i><i></i></div>
+                        <div class="tiles">
+                            {#each tiles.slice(0, 6) as app (app.id)}
+                                <i class="real"><img alt="" src={tileIcon(app.id)} /></i>
+                            {:else}
+                                <i></i><i></i><i></i><i></i>
+                            {/each}
+                        </div>
                     {/if}
                 </div>
             {/key}
@@ -153,6 +191,20 @@
         pointer-events: none;
         animation: stage-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
         animation-delay: var(--stage-delay, 0s);
+        transition:
+            inset 0.9s cubic-bezier(0.65, 0, 0.2, 1),
+            border-radius 0.9s;
+    }
+    /* The end of setup: the pane opens to the whole screen and the window
+       grows to fill it. */
+    .stage.launching {
+        inset: 0;
+        border-radius: 0;
+    }
+    .launching .window {
+        transform: scale(var(--grow));
+        border-radius: 0;
+        box-shadow: none;
     }
 
     @keyframes stage-in {
@@ -173,7 +225,10 @@
         box-shadow:
             0 0 0 0.5px rgba(40, 18, 6, 0.35),
             0 30px 70px -18px rgba(60, 26, 8, 0.5);
-        transition: border-radius var(--move);
+        transition:
+            border-radius var(--move),
+            transform 0.9s cubic-bezier(0.65, 0, 0.2, 1),
+            box-shadow 0.4s;
     }
 
     .frame,
@@ -250,6 +305,7 @@
         padding: 0 1.4cqw;
         border-radius: var(--radius);
         background-color: var(--bar);
+        color: var(--bar-ink);
         font-size: 1.55cqw;
         white-space: nowrap;
         overflow: hidden;
@@ -302,6 +358,7 @@
         overflow: hidden;
     }
     .tab.active {
+        color: var(--bar-ink);
         background-color: var(--bar);
         box-shadow: 0 0.1cqw 0.3cqw rgba(0, 0, 0, 0.12);
     }
@@ -400,10 +457,20 @@
         opacity: 0.09;
     }
 
-    .search, .newtab, .import {
+    .search, .ready, .import {
         align-items: center;
         justify-content: center;
         gap: 3cqw;
+    }
+    .caption, .welcome {
+        font-size: 2cqw;
+        opacity: 0.6;
+    }
+    .welcome {
+        margin-top: -1.4cqw;
+        font-size: 3.4cqw;
+        letter-spacing: -0.02em;
+        opacity: 0.9;
     }
     .engine { height: 12cqw; }
     .engine img {
@@ -425,6 +492,14 @@
     .mark { color: #dd6a22; }
     .tiles { display: flex; gap: 1.8cqw; }
     .tiles i { width: 7cqw; height: 7cqw; }
+    .tiles i.real {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        opacity: 1;
+        background: rgba(127, 110, 95, 0.12);
+    }
+    .tiles img { width: 3.2cqw; height: 3.2cqw; border-radius: 22%; }
 
     .transfer {
         display: flex;
@@ -434,6 +509,7 @@
     .transfer img, .any {
         width: 13cqw;
         height: 13cqw;
+        animation: pop 0.3s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .any {
         border-radius: 23%;
@@ -445,8 +521,11 @@
         height: 1.4cqw;
         border-radius: 50%;
         background: #dd6a22;
-        animation: trail 1.5s ease-in-out infinite;
+        opacity: 0.35;
     }
+    /* The dots only travel while things are being brought over. */
+    .busy .trail i { animation: trail 1.1s ease-in-out infinite; }
+    .done .trail i { opacity: 1; background: #3e9b62; }
     .trail i:nth-child(2) { animation-delay: 0.18s; }
     .trail i:nth-child(3) { animation-delay: 0.36s; }
     @keyframes trail {
@@ -459,7 +538,9 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .stage, .frame, .content, .engine img, .pins i, .trail i { animation: none; }
+        .stage, .frame, .content, .engine img, .pins i, .trail i,
+        .transfer img, .any { animation: none !important; }
+        .stage, .window { transition: none; }
         .window { --move: 0s; }
     }
 </style>

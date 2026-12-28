@@ -1,108 +1,27 @@
 // Wren: how the browser will look, shared by the setup questions and the
 // preview window beside them. Choices are saved to the browser as soon as
 // they are made; everything can be changed later in Settings.
+// The themes themselves are listed once, in themes.ts.
 import { derived, get, readable, writable } from "svelte/store";
 import { preferences, setPref, setWrenPref } from "./browser";
+import {
+    average, birds, birdValues, colours, colourStops, defaultBird,
+    defaultColour, findBird, lightness, ownValues, versions,
+    type Mode, type PrefValue,
+} from "./themes";
 
-type Rgb = [number, number, number];
-type PrefValue = string | number | boolean;
+export { mix, textures, angles, birds, colours } from "./themes";
 
+// "look" is one of the Wren themes; "preset" and "custom" are the two ways
+// to make your own (a plain colour, or colours picked by hand). "system" is
+// no theme at all: setup doesn't offer it, Settings still can.
 export type Theme =
-    | { kind: "system" }
+    | { kind: "look"; name: string }
     | { kind: "preset"; name: string }
     | { kind: "custom" }
-    | { kind: "look"; name: string };
+    | { kind: "system" };
 
-// Ardia's profile colours (crates/ardia-theme/src/tokens.rs, Apache-2.0).
-export const presets = [
-    { name: "Plum", hex: "#c07a98" },
-    { name: "Blue", hex: "#4691c3" },
-    { name: "Purple", hex: "#7873af" },
-    { name: "Pink", hex: "#d37b8b" },
-    { name: "Red", hex: "#c1575c" },
-    { name: "Orange", hex: "#d87249" },
-    { name: "Yellow", hex: "#e3ac38" },
-    { name: "Green", hex: "#3eb489" },
-    { name: "Neutral", hex: "#8e8e93" },
-];
-
-export const textures = [
-    { value: "", name: "None" },
-    { value: "grain", name: "Grain" },
-    { value: "sand", name: "Sand" },
-    { value: "denim", name: "Denim" },
-    { value: "tweed", name: "Tweed" },
-];
-
-const wrenLook = (
-    background: string, foreground: string, highlight: string, accent: string,
-    coloringMode: number, contrast: number, fromPage = false,
-): Record<string, PrefValue> => ({
-    "wren.theme.background": background,
-    "wren.theme.foreground": foreground,
-    "wren.theme.highlight": highlight,
-    "wren.theme.accent": accent,
-    "wren.theme.coloring_mode": coloringMode,
-    "wren.theme.accent_from_page": fromPage,
-    "wren.theme.contrast": contrast,
-});
-
-// `frame`, `bar` and `ink` draw the preview; `values` go to the browser.
-export const looks = [
-    { name: "Eurasian", frame: "#e9dfd2", bar: "#faf6f0", ink: "#2e2418",
-      values: wrenLook("#faf6f0", "#2e2418", "#9a5b2e", "#e9dfd2", 0, 1) },
-    { name: "Cactus", frame: "#6b5640", bar: "#e3d4bc", ink: "#f7f0e4",
-      values: wrenLook("#f7f0e4", "#2a241c", "#b4532a", "#6b5640", 1, 2) },
-    { name: "Dusk", frame: "#15110e", bar: "#3a2e24", ink: "#f3ebe2",
-      values: wrenLook("#201a15", "#f3ebe2", "#d39a63", "#15110e", 0, 4) },
-    { name: "Fairy", frame: "#0d121c", bar: "#1d5fd6", ink: "#eaf1ff",
-      values: wrenLook("#151c2a", "#eaf1ff", "#7db8ff", "#1d5fd6", 2, 4) },
-    { name: "Dark-Side", frame: "#161616", bar: "#c91616", ink: "#ffffff",
-      values: wrenLook("#242424", "#ffffff", "#006ed7", "#c91616", 2, 4, true) },
-];
-
-const toRgb = (hex: string): Rgb => {
-    const v = parseInt(hex.slice(1), 16);
-    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
-};
-const toHex = (rgb: Rgb) =>
-    "#" + rgb.map(c => Math.round(c).toString(16).padStart(2, "0")).join("");
-export const mix = (hex: string, toward: string, amount: number) => {
-    const to = toRgb(toward);
-    return toHex(toRgb(hex).map((v, i) => v + (to[i] - v) * amount) as Rgb);
-};
-const average = (hexes: string[]) => {
-    const sum = hexes.map(toRgb).reduce(
-        (a, c) => a.map((v, i) => v + c[i]) as Rgb, [0, 0, 0] as Rgb);
-    return toHex(sum.map(v => v / hexes.length) as Rgb);
-};
-const lightness = (hex: string) => {
-    const [r, g, b] = toRgb(hex);
-    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-};
-
-const luminance = (hex: string) => {
-    const [r, g, b] = toRgb(hex).map(v => {
-        const c = v / 255;
-        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-// `colour`, moved toward black or white until text in it reads on `page`.
-const readableOn = (colour: string, page: string) => {
-    const toward = lightness(page) < 0.5 ? "#ffffff" : "#000000";
-    for (let amount = 0; amount < 1; amount += 0.05) {
-        const candidate = mix(colour, toward, amount);
-        const [hi, lo] = [luminance(candidate), luminance(page)]
-            .sort((a, b) => b - a);
-        if ((hi + 0.05) / (lo + 0.05) >= 4.6) {
-            return candidate;
-        }
-    }
-    return toward;
-};
-
-export const theme = writable<Theme>({ kind: "system" });
+export const theme = writable<Theme>({ kind: "look", name: defaultBird });
 export const customColours = writable(["#d87249", "#e3ac38"]);
 export const angle = writable(135);
 export const texture = writable("grain");
@@ -110,6 +29,7 @@ export const appearance = writable<"system" | "light" | "dark">("system");
 export const siteTint = writable<boolean | null>(null);
 // HeliumLayoutType: 0 Comfortable (top tabs), 2 Performance (sidebar).
 export const layout = writable(2);
+export const corners = writable(true);
 
 const systemDark = readable(false, set => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
@@ -120,81 +40,84 @@ const systemDark = readable(false, set => {
 });
 export const isDark = derived([appearance, systemDark], ([$mode, $system]) =>
     $mode === "dark" || ($mode === "system" && $system));
+export const mode = derived(isDark, ($dark): Mode => $dark ? "dark" : "light");
 
-export const stops = derived([theme, customColours, isDark],
-    ([$theme, $custom, $dark]): string[] => {
+// The setup page itself follows the choice at once, as it will in Wren,
+// where the browser flips the page's colour scheme with the setting.
+isDark.subscribe(dark => {
+    document.documentElement.dataset.scheme = dark ? "dark" : "light";
+});
+
+export const isOwn = derived(theme,
+    $theme => $theme.kind === "preset" || $theme.kind === "custom");
+
+export const stops = derived([theme, customColours, mode],
+    ([$theme, $custom, $mode]): string[] => {
         if ($theme.kind === "custom") {
             return $custom;
         }
         if ($theme.kind !== "preset") {
             return [];
         }
-        // A preset becomes a soft two-stop gradient made for light or dark.
-        const hex = presets.find(p => p.name === $theme.name)!.hex;
-        return $dark
-            ? [mix(hex, "#000000", 0.5), mix(hex, "#000000", 0.72)]
-            : [mix(hex, "#ffffff", 0.62), mix(hex, "#ffffff", 0.3)];
+        const hex = colours.find(c => c.name === $theme.name)!.hex;
+        return colourStops(hex, $mode);
     });
 
 // The preview window's colours.
-export const preview = derived([theme, stops, angle, texture, isDark],
-    ([$theme, $stops, $angle, $texture, $dark]) => {
+export const preview = derived([theme, stops, angle, texture, mode],
+    ([$theme, $stops, $angle, $texture, $mode]) => {
         if ($theme.kind === "look") {
-            const look = looks.find(l => l.name === $theme.name)!;
-            return { frame: look.frame, bar: look.bar, ink: look.ink,
-                     texture: "" };
+            const v = (findBird($theme.name) ?? birds[0])[$mode];
+            return { frame: v.frame, bar: v.bar, ink: v.ink,
+                     barInk: v.barInk, texture: "" };
         }
         if ($stops.length) {
             const list = $stops.length === 1 ? [$stops[0], $stops[0]] : $stops;
             const dark = lightness(average($stops)) < 0.5;
+            const ink = dark ? "#f6f1ec" : "#1f1a16";
             return {
                 frame: `linear-gradient(${$angle}deg, ${list.join(", ")})`,
                 bar: dark ? "rgba(255, 255, 255, 0.14)"
                           : "rgba(255, 255, 255, 0.5)",
-                ink: dark ? "#f6f1ec" : "#1f1a16",
+                ink, barInk: ink,
                 texture: $texture,
             };
         }
-        return $dark
-            ? { frame: "#1c1a18", bar: "#2f2c29", ink: "#ece7e2", texture: "" }
-            : { frame: "#e7e3de", bar: "#ffffff", ink: "#26221e", texture: "" };
+        return $mode === "dark"
+            ? { frame: "#1c1a18", bar: "#2f2c29", ink: "#ece7e2",
+                barInk: "#ece7e2", texture: "" }
+            : { frame: "#e7e3de", bar: "#ffffff", ink: "#26221e",
+                barInk: "#26221e", texture: "" };
     });
 
 const wanted = (): Record<string, PrefValue> => {
     const $theme = get(theme);
     if ($theme.kind === "system") {
-        return { "wren.theme.gradient": "", "wren.theme.enabled": false };
+        return { "wren.theme.gradient": "", "wren.theme.enabled": false,
+                 "wren.theme.versions": "" };
     }
-    if ($theme.kind === "look") {
-        // A Wren look is a flat colour: it replaces any gradient.
-        const look = looks.find(l => l.name === $theme.name)!;
-        return { "wren.theme.gradient": "", ...look.values,
-                 "wren.theme.enabled": true };
-    }
-    const $stops = get(stops);
-    const base = average($stops);
-    const dark = lightness(base) < 0.5;
-    const accent = $theme.kind === "custom"
-        ? $stops[$stops.length - 1]
-        : presets.find(p => p.name === $theme.name)!.hex;
-    // Pages and menus only get a hint of the colour; the window has it in full.
-    // The same sums are in Settings' wren_palette.ts; keep the two in step.
-    const page = dark
-        ? mix(base, "#161413", 0.62) : mix(base, "#ffffff", 0.86);
+    // The theme as it is in light or dark.
+    const made = ($mode: Mode): Record<string, PrefValue> => {
+        if ($theme.kind === "look") {
+            const values = birdValues(
+                findBird($theme.name) ?? birds[0], $mode);
+            const tint = get(siteTint);
+            return tint === null ? values
+                : { ...values, "wren.theme.accent_from_page": tint };
+        }
+        const colour = $theme.kind === "preset"
+            ? colours.find(c => c.name === $theme.name)!.hex : null;
+        const $stops = colour ? colourStops(colour, $mode) : get(stops);
+        return ownValues($stops, colour ?? $stops[$stops.length - 1],
+            get(angle), get(texture), get(siteTint) ?? false);
+    };
     return {
-        "wren.theme.background": page,
-        "wren.theme.foreground": dark ? "#f4f4f4" : "#1e1e1e",
-        "wren.theme.highlight": readableOn(accent, page),
-        // The window and toolbar take the gradient's own average, and the
-        // active tab a step from it.
-        "wren.theme.accent": base,
-        "wren.theme.coloring_mode": 3,
-        "wren.theme.accent_from_page": get(siteTint) ?? false,
-        "wren.theme.contrast": 2,
-        "wren.theme.gradient": $stops.join(","),
-        "wren.theme.gradient_angle": get(angle),
-        "wren.theme.texture": get(texture),
+        ...made(get(mode)),
         "wren.theme.enabled": true,
+        // Last, so the browser checks the finished theme. Colours picked by
+        // hand stay as they are in light and dark.
+        "wren.theme.versions": $theme.kind === "custom"
+            ? "" : versions(made("light"), made("dark")),
     };
 };
 
@@ -217,13 +140,32 @@ const save = async () => {
     saving = false;
 };
 
+// The theme the picker shows is given to the browser the first time the
+// picker is seen, so the two agree even before anything is clicked.
+let applied = false;
+export const applyThemeOnce = () => {
+    if (!applied) {
+        applied = true;
+        save();
+    }
+};
+
 export const pickTheme = (next: Theme) => {
+    applied = true;
     theme.set(next);
     save();
 };
-export const editCustom = (colours: string[]) => {
-    customColours.set(colours);
-    save();
+// "Make your own" goes back to the colours last made, or starts from one.
+let lastOwn: Theme = { kind: "preset", name: defaultColour };
+theme.subscribe($theme => {
+    if ($theme.kind === "preset" || $theme.kind === "custom") {
+        lastOwn = $theme;
+    }
+});
+export const pickOwn = () => pickTheme(lastOwn);
+export const editCustom = (list: string[]) => {
+    customColours.set(list);
+    pickTheme({ kind: "custom" });
 };
 export const pickAngle = (degrees: number) => {
     angle.set(degrees);
@@ -234,22 +176,11 @@ export const pickTexture = (value: string) => {
     save();
 };
 
-// A preset is made for light or dark, so it is made again on a change.
-let knownDark = get(isDark);
-isDark.subscribe(dark => {
-    if (dark !== knownDark) {
-        knownDark = dark;
-        if (get(theme).kind === "preset") {
-            save();
-        }
-    }
-});
-
 // browser.theme.color_scheme2: 0 system, 1 light, 2 dark.
-export const pickAppearance = (mode: "system" | "light" | "dark") => {
-    appearance.set(mode);
+export const pickAppearance = (value: "system" | "light" | "dark") => {
+    appearance.set(value);
     setWrenPref("browser.theme.color_scheme2",
-        ["system", "light", "dark"].indexOf(mode)).catch(console.error);
+        ["system", "light", "dark"].indexOf(value)).catch(console.error);
 };
 export const pickSiteTint = (on: boolean) => {
     siteTint.set(on);
@@ -266,11 +197,56 @@ export const pickCorners = async (rounded: boolean) => {
     await setWrenPref("wren.theme.corner_radius", rounded ? 12 : 0)
         .catch(console.error);
 };
-export const corners = writable(true);
+
+// When setup is opened again later, it starts from the theme in use.
+let begun = false;
+const beginFrom = (saved: Record<string, unknown>) => {
+    begun = true;
+    const scheme = saved["browser.theme.color_scheme2"];
+    if (scheme === 1 || scheme === 2) {
+        appearance.set(scheme === 1 ? "light" : "dark");
+    }
+    if (saved["wren.theme.enabled"] !== true) {
+        // Someone who finished setup without a theme keeps it that way.
+        if (saved["completed_onboarding"] === true) {
+            applied = true;
+            theme.set({ kind: "system" });
+        }
+        return;
+    }
+    applied = true;
+    const blend = String(saved["wren.theme.gradient"] ?? "");
+    const both: Mode[] = ["light", "dark"];
+    const bird = birds.find(b => both.some($mode =>
+        b[$mode].background === saved["wren.theme.background"] &&
+        b[$mode].accent === saved["wren.theme.accent"]));
+    if (!blend) {
+        theme.set(bird ? { kind: "look", name: bird.name }
+                       : { kind: "system" });
+        return;
+    }
+    if (typeof saved["wren.theme.gradient_angle"] === "number") {
+        angle.set(saved["wren.theme.gradient_angle"]);
+    }
+    if (typeof saved["wren.theme.texture"] === "string") {
+        texture.set(saved["wren.theme.texture"]);
+    }
+    const colour = colours.find(c => both.some($mode =>
+        colourStops(c.hex, $mode).join(",") === blend));
+    if (colour) {
+        theme.set({ kind: "preset", name: colour.name });
+    } else {
+        customColours.set(blend.split(","));
+        theme.set({ kind: "custom" });
+    }
+};
 
 // Start from what the browser already uses, and follow Shift-Command-S.
 preferences.subscribe(prefs => {
     const saved = prefs as Record<string, unknown>;
+    if (!begun && !applied && "wren.theme.enabled" in saved) {
+        beginFrom(saved);
+    }
     if (typeof saved["browser.layout"] === "number") {
         layout.set(saved["browser.layout"] === 0 ? 0 : 2);
     }

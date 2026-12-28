@@ -251,7 +251,7 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
         "wren.theme.highlight", "wren.theme.accent",
         "wren.theme.incognito.background", "wren.theme.incognito.foreground",
         "wren.theme.incognito.accent", "wren.theme.gradient",
-        "wren.theme.texture"}) {
+        "wren.theme.texture", "wren.theme.versions"}) {
     (*s_allowlist)[pref] = settings_api::PrefType::kString;
   }
   (*s_allowlist)[::prefs::kHeliumZenMode] = settings_api::PrefType::kBoolean;

@@ -92,7 +92,8 @@ for (const [ name, id, keyword, isDefault, isPrepopulated ] of actualDefaults) {
 }
 
 const defaultBrowser: DefaultBrowserInfo = {
-    canBeDefault: true,
+    // Wren: ?default=already shows setup as it is when Wren is the default.
+    canBeDefault: new URLSearchParams(location.search).get('default') !== 'already',
     canPin: true,
     isDefault: false,
     isDisabledByPolicy: false,
@@ -228,7 +229,10 @@ const _send_polyfill = (msg: string, params?: any[]) => {
         cr.webUIListenerCallback('browser-default-state-changed', structuredClone(defaultBrowser));
     } else if (msg === 'initializeImportDialog') {
         importerListLoaded = true;
-        cr.webUIResponse(params![0], true, structuredClone(importerList));
+        // Wren: ?missing=Opera tries setup as if Opera isn't installed.
+        const missing = new URLSearchParams(location.search).get('missing');
+        cr.webUIResponse(params![0], true, structuredClone(
+            importerList.filter(profile => profile.name !== missing)));
     } else if (msg === 'importData' || msg === 'importFromBookmarksFile') {
         if (!importerListLoaded) {
             return;
@@ -258,7 +262,9 @@ const _send_polyfill = (msg: string, params?: any[]) => {
         setTimeout(() => {
             cr.webUIListenerCallback(
                 'import-data-status-changed',
-                Math.random() < 0.5
+                // Wren: the try-out works every time; add ?import=fail to
+                // the address to see what a failed one looks like.
+                new URLSearchParams(location.search).get('import') === 'fail'
                 ? cr.ImportDataStatus.FAILED
                 : cr.ImportDataStatus.SUCCEEDED
             );
