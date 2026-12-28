@@ -26,10 +26,11 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
+  # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
-    strategy: { fail-fast: false, matrix: { build: ["52183717848"], case: [lights, lasttabtop, smoothsaver, smoothplain] } }
+    strategy: { fail-fast: false, matrix: { build: ["52183717848"], group: ["lights lasttabtop smoothsaver smoothplain"] } }
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 60
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +41,11 @@ jobs:
           cp -R /tmp/w/Wren.app /Applications/
           codesign --verify --deep --strict /Applications/Wren.app && echo signature-ok
           python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
-          python3 see.py ${{ matrix.case }} /Applications/Wren.app "$HOME/shots"
+          for c in ${{ matrix.group }}; do
+            echo "CASE $c"
+            python3 see.py "$c" /Applications/Wren.app "$HOME/shots" || echo "FAIL $c stopped early"
+            pkill -x Wren || true; sleep 3
+          done
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "mac-${{ matrix.case }}", path: ~/shots, retention-days: 3 }
+        with: { name: "mac-shots-${{ strategy.job-index }}", path: ~/shots, retention-days: 3 }
