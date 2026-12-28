@@ -468,7 +468,7 @@ def trace_while(part, code, seconds):
     """Records what the browser does while `code` runs in a page; returns the trace events."""
     ws = websocket.create_connection(browser_ws(), timeout=60)
     ws.send(json.dumps({"id": 1, "method": "Tracing.start", "params": {"transferMode": "ReportEvents", "traceConfig": {
-        "includedCategories": ["toplevel", "views", "cc", "viz", "benchmark", "ui", "gfx"], "recordMode": "recordAsMuchAsPossible"}}}))
+        "includedCategories": ["toplevel", "views", "cc", "viz", "benchmark", "ui", "gfx"] + (["gpu", "skia", "gpu.graphite", "gpu.dawn", "disabled-by-default-skia", "disabled-by-default-skia.gpu"] if CASE.startswith("firstslide") else []), "recordMode": "recordAsMuchAsPossible"}}}))
     while json.loads(ws.recv()).get("id") != 1:
         pass
     time.sleep(0.5)
@@ -649,15 +649,25 @@ def longest_pause(events, name, keep=False):
     return wait / 1000
 
 
+def case_firstslidekept():
+    """The same, but Wren keeps its profile between starts, as on a person's Mac."""
+    first_slides(True)
+
+
 def case_firstslide():
-    """The first few times the sidebar slides after Wren starts, on three fresh starts."""
+    first_slides(False)
+
+
+def first_slides(kept):
+    """The first few times the sidebar slides after Wren starts, on three starts."""
     if WIN:
         ctypes.windll.user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 3)
     if MAC and ON_GITHUB:
         print("this Mac asks for less movement:", mac_hands.less_movement(), flush=True)
     found = []
     for turn in range(3):
-        prefs({**BASE, "helium.browser.layout": 2, "wren.sidebar.compact": True})
+        if not (kept and turn):
+            prefs({**BASE, "helium.browser.layout": 2, "wren.sidebar.compact": True})
         proc = start("https://example.com", switches=["--force-prefers-no-reduced-motion"] if MAC else [])
         time.sleep(12)
         b = window_bounds("example.com")
