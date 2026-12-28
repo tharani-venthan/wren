@@ -141,9 +141,13 @@ const save = async () => {
 };
 
 // The theme the picker shows is given to the browser the first time the
-// picker is seen, so the two agree even before anything is clicked.
+// picker is seen, so the two agree even before anything is clicked. The
+// browser's own settings have to be here first: they may hold a theme.
 let applied = false;
-export const applyThemeOnce = () => {
+let settingsHere = () => {};
+const settings = new Promise<void>(resolve => (settingsHere = resolve));
+export const applyThemeOnce = async () => {
+    await settings;
     if (!applied) {
         applied = true;
         save();
@@ -246,6 +250,9 @@ preferences.subscribe(prefs => {
     const saved = prefs as Record<string, unknown>;
     if (!begun && !applied && "wren.theme.enabled" in saved) {
         beginFrom(saved);
+    }
+    if (Object.keys(saved).length) {
+        settingsHere();
     }
     if (typeof saved["browser.layout"] === "number") {
         layout.set(saved["browser.layout"] === 0 ? 0 : 2);
