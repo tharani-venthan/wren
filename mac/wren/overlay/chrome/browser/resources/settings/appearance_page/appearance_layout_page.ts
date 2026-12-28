@@ -90,8 +90,26 @@ export class SettingsAppearanceLayoutPageElement extends
     'wren.theme.incognito.background', 'wren.theme.incognito.foreground',
     'wren.theme.incognito.accent', 'wren.theme.corner_radius',
     'wren.theme.gradient', 'wren.theme.gradient_angle', 'wren.theme.texture',
-    'wren.theme.versions',
+    'wren.theme.versions', 'browser.theme.color_scheme2',
   ];
+
+  // Light or dark, as in setup. The values are the browser's own
+  // (ThemeService::BrowserColorScheme).
+  protected readonly schemes_ = [
+    {value: 0, name: 'Auto', title: 'Follows your computer'},
+    {value: 1, name: 'Light', title: 'Always light'},
+    {value: 2, name: 'Dark', title: 'Always dark'},
+  ];
+
+  protected scheme_(): number {
+    return this.themeNumber_('browser.theme.color_scheme2');
+  }
+
+  protected onSchemeClick_(e: Event) {
+    this.setThemePref_(
+        'browser.theme.color_scheme2',
+        Number((e.currentTarget as HTMLElement).dataset['scheme']));
+  }
 
   private loadThemePrefs_() {
     chrome.settingsPrivate.getAllPrefs().then(prefs => {

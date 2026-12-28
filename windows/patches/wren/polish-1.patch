@@ -9,6 +9,15 @@
    for (const char* pref :
         {"wren.theme.enabled", "wren.theme.accent_from_page",
          "wren.theme.incognito.enabled", "wren.settings.own_window"}) {
+@@ -242,7 +244,7 @@
+   for (const char* pref :
+        {"wren.theme.coloring_mode", "wren.theme.accent_saturation_limit",
+         "wren.theme.contrast", "wren.theme.corner_radius",
+-        "wren.theme.gradient_angle"}) {
++        "wren.theme.gradient_angle", "browser.theme.color_scheme2"}) {
+     (*s_allowlist)[pref] = settings_api::PrefType::kNumber;
+   }
+   for (const char* pref :
 @@ -250,7 +252,7 @@
          "wren.theme.highlight", "wren.theme.accent",
          "wren.theme.incognito.background", "wren.theme.incognito.foreground",
@@ -145,7 +154,25 @@
            <button class="wren-dot system" role="radio" data-swatch="system"
                title="System colours" aria-label="System colours"
                aria-checked="${this.picked_() === 'system'}"
-@@ -157,22 +181,6 @@
+@@ -117,6 +141,17 @@
+         </div>
+         <div class="wren-picked" aria-live="polite">${this.pickedLabel_()}</div>
+ 
++        <div class="wren-theme-label">Light or dark</div>
++        <div class="wren-row" role="group" aria-label="Light or dark">
++          ${this.schemes_.map(item => html`
++            <button class="wren-pill" data-scheme="${item.value}"
++                title="${item.title}"
++                aria-pressed="${this.scheme_() === item.value}"
++                @click="${this.onSchemeClick_}">
++              ${item.name}
++            </button>`)}
++        </div>
++
+         ${this.picked_() === 'custom' ? html`
+           <div class="wren-theme-label">Colours</div>
+           <div class="wren-row">
+@@ -157,22 +192,6 @@
                  ${item.name}
                </button>`)}
            </div>` : ''}
@@ -259,15 +286,35 @@
  
    private static readonly themePrefKeys_ = [
      'wren.theme.enabled', 'wren.theme.background', 'wren.theme.foreground',
-@@ -159,6 +90,7 @@
+@@ -159,8 +90,27 @@
      'wren.theme.incognito.background', 'wren.theme.incognito.foreground',
      'wren.theme.incognito.accent', 'wren.theme.corner_radius',
      'wren.theme.gradient', 'wren.theme.gradient_angle', 'wren.theme.texture',
-+    'wren.theme.versions',
++    'wren.theme.versions', 'browser.theme.color_scheme2',
    ];
++
++  // Light or dark, as in setup. The values are the browser's own
++  // (ThemeService::BrowserColorScheme).
++  protected readonly schemes_ = [
++    {value: 0, name: 'Auto', title: 'Follows your computer'},
++    {value: 1, name: 'Light', title: 'Always light'},
++    {value: 2, name: 'Dark', title: 'Always dark'},
++  ];
++
++  protected scheme_(): number {
++    return this.themeNumber_('browser.theme.color_scheme2');
++  }
  
++  protected onSchemeClick_(e: Event) {
++    this.setThemePref_(
++        'browser.theme.color_scheme2',
++        Number((e.currentTarget as HTMLElement).dataset['scheme']));
++  }
++
    private loadThemePrefs_() {
-@@ -209,19 +141,21 @@
+     chrome.settingsPrivate.getAllPrefs().then(prefs => {
+       const values: Record<string, string|number|boolean> = {};
+@@ -209,19 +159,21 @@
      this.setFineTune_({'wren.theme.coloring_mode': Number(input.value)});
    }
  
@@ -299,7 +346,7 @@
    // Wren theme picker, the same as in setup.
    protected readonly swatches_ = SWATCHES;
    protected readonly textures_ = TEXTURES;
-@@ -237,13 +171,14 @@
+@@ -237,13 +189,14 @@
      }
    }
  
@@ -315,7 +362,7 @@
      });
    }
  
-@@ -269,16 +204,11 @@
+@@ -269,16 +222,11 @@
      return swatch ? swatch.name : 'custom';
    }
  
@@ -337,7 +384,7 @@
    }
  
    protected pickedLabel_(): string {
-@@ -289,7 +219,7 @@
+@@ -289,7 +237,7 @@
        case 'custom':
          return 'Your own colours';
        case '':
@@ -346,7 +393,7 @@
        default:
          return picked;
      }
-@@ -304,14 +234,16 @@
+@@ -304,14 +252,16 @@
      const name = (e.currentTarget as HTMLElement).dataset['swatch']!;
      this.editingCustom_ = name === 'custom';
      if (name === 'system') {
@@ -367,7 +414,7 @@
      }
    }
  
-@@ -371,13 +303,9 @@
+@@ -371,13 +321,9 @@
      const fg = this.themeColor_('wren.theme.foreground');
      const accent = this.themeColor_('wren.theme.accent');
      const mode = this.themeNumber_('wren.theme.coloring_mode');
@@ -384,7 +431,7 @@
          isDark(frame) ? '#f4f1ee' : '#221d19'};--page:${page}`;
    }
  
-@@ -414,15 +342,9 @@
+@@ -414,15 +360,9 @@
        'helium.browser.zen_mode_sidebar_pinned': 'zenModeSidebarPinnedPref_',
      });
      this.loadThemePrefs_();

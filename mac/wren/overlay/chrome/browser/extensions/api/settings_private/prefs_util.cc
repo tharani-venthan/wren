@@ -244,7 +244,7 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
   for (const char* pref :
        {"wren.theme.coloring_mode", "wren.theme.accent_saturation_limit",
         "wren.theme.contrast", "wren.theme.corner_radius",
-        "wren.theme.gradient_angle"}) {
+        "wren.theme.gradient_angle", "browser.theme.color_scheme2"}) {
     (*s_allowlist)[pref] = settings_api::PrefType::kNumber;
   }
   for (const char* pref :

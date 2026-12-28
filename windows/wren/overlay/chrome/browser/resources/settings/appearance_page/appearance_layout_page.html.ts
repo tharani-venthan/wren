@@ -141,6 +141,17 @@ export function getHtml(this: SettingsAppearanceLayoutPageElement) {
         </div>
         <div class="wren-picked" aria-live="polite">${this.pickedLabel_()}</div>
 
+        <div class="wren-theme-label">Light or dark</div>
+        <div class="wren-row" role="group" aria-label="Light or dark">
+          ${this.schemes_.map(item => html`
+            <button class="wren-pill" data-scheme="${item.value}"
+                title="${item.title}"
+                aria-pressed="${this.scheme_() === item.value}"
+                @click="${this.onSchemeClick_}">
+              ${item.name}
+            </button>`)}
+        </div>
+
         ${this.picked_() === 'custom' ? html`
           <div class="wren-theme-label">Colours</div>
           <div class="wren-row">
