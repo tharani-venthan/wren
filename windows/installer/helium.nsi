@@ -247,6 +247,7 @@ Section "Install" SecInstall
     ${Case} "30"
       ; IN_USE_UPDATED
       DetailPrint "${PRODUCT_NAME} has been updated. Please restart the browser for changes to take effect."
+      MessageBox MB_OK|MB_ICONINFORMATION "${PRODUCT_NAME} is updated.$\r$\n$\r$\nClose ${PRODUCT_NAME} and open it again to use the new version." /SD IDOK
       ${Break}
 
     ${Case} "4"
@@ -255,9 +256,10 @@ Section "Install" SecInstall
       ${Break}
 
     ${Case} "7"
-      ; INSTALL_FAILED
+    ${Case} "31"
+      ; INSTALL_FAILED, SAME_VERSION_REPAIR_FAILED. Most often the same version is open.
       DetailPrint "Installation failed."
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Installation failed. Please try again."
+      MessageBox MB_OK|MB_ICONEXCLAMATION "${PRODUCT_NAME} couldn't be installed.$\r$\n$\r$\nIf ${PRODUCT_NAME} is open, close it and try again." /SD IDOK
       StrCpy $InstallFailed "1"
       ${Break}
 

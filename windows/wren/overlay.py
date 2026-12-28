@@ -12,11 +12,24 @@ Usage:
   overlay.py --take <chromium src dir> <file> [...]  copy files in from a tree
 """
 
+import re
 import shutil
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent / "overlay"
+
+
+def number(path):
+    """Wren's own last number (revision.txt), also when the build started with an older one."""
+    want = b"HELIUM_PLATFORM=" + (HERE.parents[1] / "revision.txt").read_text().strip().encode()
+    if not path.is_file():
+        return
+    now = path.read_bytes()
+    new = re.sub(rb"HELIUM_PLATFORM=\d+", want, now)
+    if new != now:
+        path.write_bytes(new)
+        print(f"wren: {want.decode()}")
 
 
 def main():
@@ -39,6 +52,7 @@ def main():
         shutil.copyfile(HERE / f, target)
         changed.append(str(f))
     print(f"wren: {len(changed)} of {len(files)} newer files laid over the tree")
+    number(tree / "chrome" / "VERSION")
     for f in changed:
         print(f"  {f}")
     return 0
