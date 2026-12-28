@@ -23,9 +23,7 @@
   color: var(--wren-ink);
   display: block;
   font-size: 13px;
-  margin: 0 auto;
-  max-width: 1040px;
-  padding: 44px 28px 24px;
+  padding: 36px 28px 24px;
   width: 100%;
 }
 
@@ -58,18 +56,25 @@ svg {
   outline-offset: 2px;
 }
 
-/* The row of sections. */
+/* The row of sections, in the middle of the page. The links sit at the end;
+ * the empty column before the sections is as wide as theirs, so the middle
+ * stays the middle. */
 #bar {
-  align-items: flex-start;
-  display: flex;
+  --wren-links: 196px;
+  align-items: start;
+  display: grid;
   gap: 16px;
-  justify-content: space-between;
+  grid-template-columns:
+      minmax(var(--wren-links), 1fr) minmax(0, auto)
+      minmax(var(--wren-links), 1fr);
 }
 
 #tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  grid-column: 2;
+  justify-content: center;
   min-width: 0;
 }
 
@@ -193,8 +198,9 @@ svg {
 
 #links {
   display: flex;
-  flex: none;
   gap: 4px;
+  grid-column: 3;
+  justify-self: end;
 }
 
 .link {
@@ -214,18 +220,20 @@ svg {
   color: var(--wren-ink);
 }
 
-/* The tiles. */
+/* The tiles: up to seven in a row, in the middle like the sections. */
 #body {
-  margin-top: 20px;
+  margin: clamp(28px, 8vh, 72px) auto 0;
+  max-width: 940px;
 }
 
 section + section {
-  margin-top: 26px;
+  margin-top: 36px;
 }
 
 h3 {
   font: inherit;
-  margin: 0 0 10px;
+  margin: 0 0 12px;
+  text-align: center;
 }
 
 .heading {
@@ -243,8 +251,9 @@ h3 {
 
 .grid {
   display: grid;
-  gap: 8px;
-  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, 124px);
+  justify-content: center;
 }
 
 .tile {
@@ -357,7 +366,8 @@ h3 {
   color: var(--wren-soft-ink);
   display: flex;
   gap: 6px;
-  margin-bottom: 12px;
+  justify-content: center;
+  margin-bottom: 16px;
 }
 
 #trail span:last-child {
@@ -526,12 +536,32 @@ dialog .actions {
   }
 }
 
+/* No room for the links' names: icons only, which gives the sections more. */
+@media (max-width: 1100px) {
+  #bar {
+    --wren-links: 76px;
+  }
+
+  .link span {
+    display: none;
+  }
+}
+
 @media (max-width: 640px) {
   :host {
     padding: 28px 16px 20px;
   }
 
-  .link span {
-    display: none;
+  #bar {
+    gap: 8px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  #tabs {
+    grid-column: 1;
+  }
+
+  #links {
+    grid-column: 2;
   }
 }
