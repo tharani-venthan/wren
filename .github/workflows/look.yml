@@ -3,13 +3,12 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
-    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
         build: ["52279130762"]
         name: [all]
-        case: [quickbar, looks, themes, setup, settings, sidebar, menu, newtab, peek, lasttab, lasttabtop, smoothplain, smoothsaver, smoothhover, compactfocus]
+        case: [firstslide]
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
@@ -32,9 +31,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, build: "52281688211", group: "staystill staymouse compactfocus lights sidebar menu" }
-          - { os: macos-26, build: "52281688211", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
-          - { os: macos-15, build: "52281688211", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
+          - { os: macos-26, build: "52281688211", group: "firstslide smoothsaver smoothsaver" }
+          - { os: macos-15, build: "52281688211", group: "firstslide smoothsaver smoothsaver" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }

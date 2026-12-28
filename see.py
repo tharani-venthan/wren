@@ -621,6 +621,68 @@ def case_smoothhover():
     shot("1-end")
 
 
+def longest_pause(events, name, keep=False):
+    """The longest wait between two frames while the sidebar moved, and what each part of the browser did in it."""
+    import collections, gzip
+    if keep:
+        with gzip.open(os.path.join(SHOTS, f"{CASE}-{name.replace(' ', '-')}.json.gz"), "wt") as f:
+            json.dump({"traceEvents": events}, f)
+    steps = sorted(e["ts"] for e in events if e.get("name") == "BrowserView::Layout" and e.get("ph") in ("X", "B"))
+    if not steps:
+        print(f"{name}: the window was not laid out", flush=True); return None
+    procs = {e["pid"]: e["args"]["name"] for e in events if e.get("ph") == "M" and e.get("name") == "process_name"}
+    threads = {(e["pid"], e["tid"]): e["args"]["name"] for e in events if e.get("ph") == "M" and e.get("name") == "thread_name"}
+    draws = sorted(e["ts"] for e in events if e.get("name") in ("Display::DrawAndSwap", "DrawAndSwap") and e.get("ph") in ("X", "B") and steps[0] - 20000 <= e["ts"] <= steps[0] + 400000)
+    if len(draws) < 2:
+        print(f"{name}: {len(steps)} steps, {len(draws)} frames", flush=True); return None
+    wait, a, b = max((y - x, x, y) for x, y in zip(draws, draws[1:]))
+    print(f"{name}: {len(steps)} steps, {len(draws)} frames, longest pause {wait / 1000:.0f} ms, {(a - steps[0]) / 1000:.0f} ms after it began", flush=True)
+    if wait > 60000:
+        busy = []
+        for e in events:
+            if e.get("ph") == "X" and e.get("dur", 0) > 8000:
+                over = min(b, e["ts"] + e["dur"]) - max(a, e["ts"])
+                if over > 8000:
+                    busy.append((over, e["dur"], (e["ts"] - a) / 1000, procs.get(e["pid"]), threads.get((e["pid"], e["tid"])), e["name"]))
+        for over, dur, at, who, thread, what in sorted(busy, key=lambda x: -x[0])[:16]:
+            print(f"    {over / 1000:6.1f} of {dur / 1000:6.1f} ms, from {at:6.1f}: {who} / {thread} :: {what}", flush=True)
+    return wait / 1000
+
+
+def case_firstslide():
+    """The first few times the sidebar slides after Wren starts, on three fresh starts."""
+    if WIN:
+        ctypes.windll.user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 3)
+    if MAC and ON_GITHUB:
+        print("this Mac asks for less movement:", mac_hands.less_movement(), flush=True)
+    found = []
+    for turn in range(3):
+        prefs({**BASE, "helium.browser.layout": 2, "wren.sidebar.compact": True})
+        proc = start("https://example.com", switches=["--force-prefers-no-reduced-motion"] if MAC else [])
+        time.sleep(12)
+        b = window_bounds("example.com")
+        left, middle = max(b["left"], 0), max(b["top"], 0) + 300
+        row = []
+        for n in range(3):
+            for name, x in (("out", left + 12), ("away", 800)):
+                move_mouse(800 if name == "out" else left + 100, middle); time.sleep(1)
+                events = trace_while("example.com", lambda: move_mouse(x, middle + n), 2.0)
+                row.append(longest_pause(events, f"start {turn + 1} {name} {n + 1}", keep=n == 0))
+        found.append(row)
+        try:
+            call(browser_ws(), "Browser.close")
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=20)
+        except Exception:
+            proc.kill()
+        time.sleep(3)
+    start("https://example.com"); time.sleep(3)
+    print("longest pauses, ms, by start (out, away, out, away, out, away):", [[p and round(p) for p in r] for r in found], flush=True)
+    say(all(p for r in found for p in r), "every slide could be measured", len(found))
+
+
 def case_smoothsaver():
     typical = smooth(3)
     say(typical is not None and typical < 25, "with Energy Saver on, the sidebar still slides at the screen's full rate", f"{typical} ms between frames")
