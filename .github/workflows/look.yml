@@ -6,9 +6,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: ["52232810927"]
-        name: [quickbar2]
-        case: [quickbar]
+        build: ["52236115369"]
+        name: [all]
+        case: [quickbar, looks, themes, setup, settings, sidebar, menu, newtab, peek, lasttab, lasttabtop, smoothplain, smoothsaver]
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
