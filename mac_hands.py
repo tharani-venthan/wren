@@ -63,6 +63,10 @@ def dark(on):
                        capture_output=True, text=True, timeout=30)
     if r.returncode:
         print("dark mode:", r.stderr.strip(), flush=True)
+        # The same setting, written directly and announced to the apps that are open.
+        subprocess.run(["defaults", "write", "-g", "AppleInterfaceStyle", "Dark"] if on else ["defaults", "delete", "-g", "AppleInterfaceStyle"], capture_output=True)
+        from Foundation import NSDistributedNotificationCenter
+        NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_("AppleInterfaceThemeChangedNotification", None, None, True)
     time.sleep(3)
 
 

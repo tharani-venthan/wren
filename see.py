@@ -192,7 +192,7 @@ def move_mouse(x, y):
     if WIN:
         ctypes.windll.user32.SetCursorPos(int(x), int(y))
     elif HANDS:
-        mac_hands.move(x, y)
+        mac_hands.move(min(x, 1000), min(y, 690))  # clear of the Dock
     time.sleep(0.3)
 
 
@@ -838,7 +838,8 @@ def shown(part):
 def place_of(name):
     """The middle of the button with this name on the screen, through the computer's own accessibility."""
     if MAC:
-        found = mac_hands.boxes(RUNNING["pid"], name=name)
+        # The button itself, not a tab that happens to have the same name.
+        found = mac_hands.boxes(RUNNING["pid"], name=name, role="AXButton")
         return (found[0][0] + found[0][2] / 2, found[0][1] + found[0][3] / 2) if found else None
     script = f"""
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes

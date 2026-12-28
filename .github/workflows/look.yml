@@ -28,7 +28,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
-    strategy: { fail-fast: false, matrix: { build: ["52183717848"], group: ["lights lasttabtop smoothsaver smoothplain"] } }
+    strategy: { fail-fast: false, matrix: { build: ["52264769559"], group: ["setup themes looks quickbar", "lights menu sidebar lasttab lasttabtop newtab peek settings smoothsaver smoothplain"] } }
     runs-on: macos-26
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
