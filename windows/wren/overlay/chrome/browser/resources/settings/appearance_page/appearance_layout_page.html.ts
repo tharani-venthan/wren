@@ -196,7 +196,9 @@ export function getHtml(this: SettingsAppearanceLayoutPageElement) {
       <div class="wren-window" aria-hidden="true"
           ?top="${!this.showVerticalSettings_()}"
           style="${this.previewStyle_()}">
-        <div class="lights"><i></i><i></i><i></i></div>
+        <if expr="is_macosx">
+          <div class="lights"><i></i><i></i><i></i></div>
+        </if>
         <div class="address"></div>
         <div class="tab active"></div>
         <div class="tab two"></div>

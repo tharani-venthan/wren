@@ -1,3 +1,14 @@
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -393,7 +393,7 @@
+       Show tab groups as stacks
+     </message>
+     <message name="IDS_SETTINGS_WREN_TAB_STACKS_SUBLABEL" desc="Explains tab stacks under the toggle.">
+-      Each group takes one place in the tab row, and its tabs open in a second row underneath, as in Vivaldi. In the sidebar, a stack opens while you use it. Hold a dragged tab over another to stack them.
++      Each group takes one place in the tab row, and its tabs open in a second row underneath. In the sidebar, a stack opens while you use it. Hold a dragged tab over another to stack them.
+     </message>
+     <message name="IDS_SETTINGS_BROWSER_ZEN_MODE" desc="Label for the toggle that enables zen mode, hiding browser chrome until hover.">
+       Frameless mode
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
 @@ -234,6 +234,8 @@
@@ -172,7 +183,7 @@
          ${this.picked_() === 'custom' ? html`
            <div class="wren-theme-label">Colours</div>
            <div class="wren-row">
-@@ -157,22 +192,6 @@
+@@ -157,27 +192,13 @@
                  ${item.name}
                </button>`)}
            </div>` : ''}
@@ -195,6 +206,14 @@
        </div>
        <div class="wren-window" aria-hidden="true"
            ?top="${!this.showVerticalSettings_()}"
+           style="${this.previewStyle_()}">
+-        <div class="lights"><i></i><i></i><i></i></div>
++        <if expr="is_macosx">
++          <div class="lights"><i></i><i></i><i></i></div>
++        </if>
+         <div class="address"></div>
+         <div class="tab active"></div>
+         <div class="tab two"></div>
 --- a/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_layout_page.ts
 @@ -14,8 +14,8 @@
@@ -1988,6 +2007,29 @@
  constexpr int kTilesCollapsedTopPadding = 6;
  
  std::unique_ptr<PinnedTabContainerView::LayoutManager>
+--- a/chrome/browser/ui/views/tabs/tab/tab_icon.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
+@@ -564,8 +564,18 @@
+   }
+ 
+   if (!GetNonDefaultFavicon() || should_themify_favicon_) {
+-    themed_favicon_ = tabs::ThemeFaviconForTab(
+-        favicon_.Rasterize(GetColorProvider()), *GetColorProvider());
++    // Against this tab's own background, active or not: in some of Wren's
++    // themes one is light and the other dark, so no one colour suits both.
++    const ui::ColorProvider& colors = *GetColorProvider();
++    const SkColor background =
++        colors.GetColor(is_active_tab_ ? kColorTabBackgroundActiveFrameActive
++                                       : kColorTabBackgroundInactiveFrameActive);
++    themed_favicon_ = favicon::ThemeFavicon(
++        favicon_.Rasterize(&colors),
++        colors.GetColor(is_active_tab_
++                            ? kColorTabForegroundActiveFrameActive
++                            : kColorTabForegroundInactiveFrameActive),
++        background, background);
+   } else if (is_monochrome_favicon_) {
+     themed_favicon_ = tabs::ThemeMonochromeFaviconForTab(
+         favicon_.Rasterize(GetColorProvider()), *GetColorProvider(),
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -95,6 +95,7 @@
