@@ -23,8 +23,8 @@
    background-color: var(--color-new-tab-page-background);
  }
 +
-+/* Wren: the bookmark sections start at the top of the page and take its
-+ * width, instead of sitting in the middle like the tiles they replace. */
++/* Wren: the bookmark sections take the page's whole width and place
++ * themselves in the middle of it (see wren_sections.css). */
 +wren-sections {
 +  align-self: stretch;
 +}
@@ -1196,7 +1196,7 @@
  
 --- /dev/null
 +++ b/chrome/browser/resources/new_tab_page/wren_sections.css
-@@ -0,0 +1,567 @@
+@@ -0,0 +1,548 @@
 +/* Copyright 2026 The Wren Authors
 + * Use of this source code is governed by a BSD-style license that can be
 + * found in the LICENSE file. */
@@ -1206,10 +1206,11 @@
 + * #scheme=relative
 + * #css_wrapper_metadata_end */
 +
-+/* Wren's own look: the tiles are the sidebar's pinned tiles (a soft rounded
-+ * card with a hairline edge), and the chosen section is a filled pill like
-+ * the chosen tab. Colours come from the theme, so every Wren theme, light or
-+ * dark, carries through. */
++/* Wren's own look: each site is an icon on a small rounded square with its
++ * name below, in the middle of the page, as Wren's new tab has always had
++ * them. A box shows only under the pointer. The chosen section is a filled
++ * pill like the chosen tab. Colours come from the theme, so every Wren theme,
++ * light or dark, carries through. */
 +:host {
 +  --wren-ink: var(--color-new-tab-page-primary-foreground, #e3e2e2);
 +  --wren-soft-ink: var(--color-new-tab-page-secondary-foreground, #a8a8a8);
@@ -1222,7 +1223,11 @@
 +  color: var(--wren-ink);
 +  display: block;
 +  font-size: 13px;
-+  padding: 36px 28px 24px;
++  /* One row of sites sits exactly in the middle of the page, with the
++   * sections just above it. More rows grow downwards, so the sections stay
++   * where they are when another one is chosen. */
++  padding: max(64px, calc(50vh - 124px)) 28px 72px;
++  position: relative;
 +  width: 100%;
 +}
 +
@@ -1255,26 +1260,14 @@
 +  outline-offset: 2px;
 +}
 +
-+/* The row of sections, in the middle of the page. The links sit at the end;
-+ * the empty column before the sections is as wide as theirs, so the middle
-+ * stays the middle. */
-+#bar {
-+  --wren-links: 196px;
-+  align-items: start;
-+  display: grid;
-+  gap: 16px;
-+  grid-template-columns:
-+      minmax(var(--wren-links), 1fr) minmax(0, auto)
-+      minmax(var(--wren-links), 1fr);
-+}
-+
++/* The row of sections. */
 +#tabs {
 +  display: flex;
 +  flex-wrap: wrap;
 +  gap: 4px;
-+  grid-column: 2;
 +  justify-content: center;
-+  min-width: 0;
++  margin: 0 auto;
++  max-width: 860px;
 +}
 +
 +.tab-wrap {
@@ -1395,11 +1388,13 @@
 +  color: var(--color-sys-error, #f28b82);
 +}
 +
++/* Out of the way, in the corner of the page. */
 +#links {
 +  display: flex;
 +  gap: 4px;
-+  grid-column: 3;
-+  justify-self: end;
++  inset-block-start: 16px;
++  inset-inline-end: 16px;
++  position: absolute;
 +}
 +
 +.link {
@@ -1419,19 +1414,18 @@
 +  color: var(--wren-ink);
 +}
 +
-+/* The tiles: up to seven in a row, in the middle like the sections. */
++/* The sites. */
 +#body {
-+  margin: clamp(28px, 8vh, 72px) auto 0;
-+  max-width: 940px;
++  margin-top: 36px;
 +}
 +
 +section + section {
-+  margin-top: 36px;
++  margin-top: 28px;
 +}
 +
 +h3 {
 +  font: inherit;
-+  margin: 0 0 12px;
++  margin: 0 0 8px;
 +  text-align: center;
 +}
 +
@@ -1448,43 +1442,50 @@
 +  color: var(--wren-ink);
 +}
 +
++/* Five in a row, or seven when there are more than two rows of them. */
 +.grid {
-+  display: grid;
-+  gap: 12px;
-+  grid-template-columns: repeat(auto-fit, 124px);
++  display: flex;
++  flex-wrap: wrap;
++  gap: 4px;
 +  justify-content: center;
++  margin: 0 auto;
++  max-width: 576px;
++}
++
++.grid:has(> :nth-child(11)) {
++  max-width: 808px;
 +}
 +
 +.tile {
 +  align-items: center;
-+  background: var(--wren-card);
-+  border: 1px solid var(--wren-edge);
 +  border-radius: var(--wren-radius);
 +  box-sizing: border-box;
 +  color: var(--wren-ink);
 +  display: flex;
++  flex: none;
 +  flex-direction: column;
-+  gap: 9px;
-+  height: 92px;
-+  justify-content: center;
-+  min-width: 0;
-+  padding: 10px 10px 8px;
++  gap: 12px;
++  height: 112px;
++  padding: 16px 8px 0;
 +  position: relative;
 +  text-decoration: none;
-+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
++  transition: background-color 120ms ease-out;
++  width: 112px;
 +}
 +
 +.tile:hover {
-+  background: var(--wren-card-hover);
-+  border-color: color-mix(in srgb, var(--wren-ink) 16%, transparent);
++  background: var(--wren-card);
 +}
 +
 +.icon {
 +  align-items: center;
++  background: var(--wren-card-hover);
++  border-radius: 10px;
 +  display: flex;
-+  height: 30px;
++  flex: none;
++  height: 46px;
 +  justify-content: center;
-+  width: 30px;
++  width: 46px;
 +}
 +
 +.icon img {
@@ -1499,7 +1500,7 @@
 +}
 +
 +.name {
-+  font-size: 12px;
++  font-size: 13px;
 +  max-width: 100%;
 +  overflow: hidden;
 +  text-overflow: ellipsis;
@@ -1516,12 +1517,16 @@
 +  font-size: 11px;
 +  inset-block-start: 8px;
 +  inset-inline-end: 10px;
++  opacity: 0;
 +  position: absolute;
++  transition: opacity 120ms ease-out;
++}
++
++.tile:is(:hover, :focus-visible) .count {
++  opacity: 1;
 +}
 +
 +.add {
-+  background: none;
-+  border-style: dashed;
 +  color: var(--wren-soft-ink);
 +}
 +
@@ -1589,7 +1594,7 @@
 +
 +/* Nothing saved yet. */
 +#empty {
-+  margin: 9vh auto 0;
++  margin: 0 auto;
 +  max-width: 420px;
 +  text-align: center;
 +}
@@ -1735,33 +1740,9 @@
 +  }
 +}
 +
-+/* No room for the links' names: icons only, which gives the sections more. */
-+@media (max-width: 1100px) {
-+  #bar {
-+    --wren-links: 76px;
-+  }
-+
-+  .link span {
-+    display: none;
-+  }
-+}
-+
 +@media (max-width: 640px) {
 +  :host {
-+    padding: 28px 16px 20px;
-+  }
-+
-+  #bar {
-+    gap: 8px;
-+    grid-template-columns: minmax(0, 1fr) auto;
-+  }
-+
-+  #tabs {
-+    grid-column: 1;
-+  }
-+
-+  #links {
-+    grid-column: 2;
++    padding-inline: 16px;
 +  }
 +}
 --- /dev/null

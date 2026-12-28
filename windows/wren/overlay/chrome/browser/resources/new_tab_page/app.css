@@ -580,8 +580,8 @@ ntp-lens-upload-dialog {
   background-color: var(--color-new-tab-page-background);
 }
 
-/* Wren: the bookmark sections start at the top of the page and take its
- * width, instead of sitting in the middle like the tiles they replace. */
+/* Wren: the bookmark sections take the page's whole width and place
+ * themselves in the middle of it (see wren_sections.css). */
 wren-sections {
   align-self: stretch;
 }
