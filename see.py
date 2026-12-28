@@ -497,6 +497,16 @@ def frame_gaps(events):
     return [round((b - a) / 1000, 1) for a, b in zip(best, best[1:])]
 
 
+def slide_gaps(events):
+    """Milliseconds between the frames shown while the sidebar was moving, and only then:
+    from the first to the last time the window was laid out."""
+    steps = sorted(e["ts"] for e in events if e.get("name") == "BrowserView::Layout" and e.get("ph") in ("X", "B"))
+    if len(steps) < 5:
+        return []
+    draws = sorted(e["ts"] for e in events if e.get("name") in ("Display::DrawAndSwap", "DrawAndSwap") and e.get("ph") in ("X", "B") and steps[0] <= e["ts"] <= steps[-1] + 20000)
+    return [round((b - a) / 1000, 1) for a, b in zip(draws, draws[1:])]
+
+
 def smooth(saver_state):
     """How evenly the sidebar slides away, with Energy Saver always on (3) or off (0)."""
     if WIN:
@@ -516,11 +526,15 @@ def smooth(saver_state):
     time.sleep(7)
     open_tab("chrome://settings/appearance", 5)
     results_ms = []
-    for value in (True, False, True):
+    slides = []
+    # The first hide and show are a warm-up: things are loaded then that are only loaded once.
+    for turn, value in enumerate((True, False) * 4):
         events = trace_while("chrome://settings", f"new Promise(r => chrome.settingsPrivate.setPref('wren.sidebar.compact', {json.dumps(value)}, '', r))", 2.0)
         gaps = frame_gaps(events)
-        if gaps:
-            results_ms.append(sorted(gaps)[len(gaps) // 2])
+        moving = slide_gaps(events)
+        print(f"{'warm-up, ' if turn < 2 else ''}while moving: gaps ms {moving}", flush=True)
+        if turn >= 2:
+            slides.append(len(moving)); results_ms += moving
         print(f"sidebar {'hides' if value else 'shows'}: {len(gaps) + 1} frames, gaps ms {gaps[:24]}", flush=True)
         if value:
             # What held frames back, and how often the browser's own interface was asked to draw.
@@ -536,6 +550,8 @@ def smooth(saver_state):
             names = collections.Counter(e["name"] for e in events if procs.get(e.get("pid")) == "Browser" and ("Throttle" in e.get("name", "") or "Animation" in e.get("name", "")))
             print(f"  decisions {dict(reasons)}; interface frame gaps {ui_gaps[:16]}; interface intervals {dict(intervals)}; layouts {layouts}; {dict(names.most_common(6))}", flush=True)
     typical = sorted(results_ms)[len(results_ms) // 2] if results_ms else None
+    print(f"{len(results_ms)} gaps from {len(slides)} slides, {sum(g > 25 for g in results_ms)} of them over 25 ms", flush=True)
+    say(len(slides) == 6 and all(n >= 5 for n in slides), "every slide after the warm-up could be measured", slides)
     print(f"typical gap between frames: {typical} ms (16.7 is 60 a second, 33 is 30 a second)", flush=True)
     say(SLID["layouts"] >= 5, "the sidebar really slid (the window was laid out on each step)", f"{SLID['layouts']} layouts while hiding")
     return typical
