@@ -551,6 +551,9 @@ BG, ACCENT, VERSIONS = "wren.theme.background", "wren.theme.accent", "wren.theme
 SCHEME = "browser.theme.color_scheme2"
 
 
+T, ENTER, ESC, DOWN = 0x54, 0x0D, 0x1B, 0x28
+
+
 def case_setup():
     """A brand-new Wren: setup from the first screen to browsing, then opened again."""
     windows_dark(False)
@@ -580,6 +583,8 @@ def case_setup():
     say(heading() == "Choose your search", "step 5 is Choose your search", heading())
     press("Startpage", 0.6)
     shot("5-search")
+    press("Quick bar", 1)
+    shot("5-search-quick-bar")
     press("Continue")
     say(heading() == "You're ready", "step 6 is You're ready", heading())
     press("Not now", 0.4)
@@ -591,6 +596,10 @@ def case_setup():
     shot("7-browsing")
     p = get_prefs("wren.theme.enabled", BG, ACCENT, VERSIONS)
     say(p.get("wren.theme.enabled") is True and p.get(BG) == "#fbf1ea" and "#201a15" in str(p.get(VERSIONS)), "Dusk is in use, with its light and dark versions saved", p)
+    say(get_prefs("wren.new_tab.quick_bar").get("wren.new_tab.quick_bar") is True, "the quick bar chosen in setup is on")
+    n = len(pages()); key(T, ctrl=True); time.sleep(1)
+    say(len(pages()) == n, "and Ctrl+T opens it over the page", pages())
+    shot("7-quick-bar"); key(ESC)
     open_tab("chrome://setup/?step=5", 4)
     say("Startpage" in str(js("chrome://setup", "[...document.querySelectorAll('[aria-checked=true]')].map(b => b.innerText.trim())")), "Startpage is the search engine", js("chrome://setup", "[...document.querySelectorAll('[aria-checked=true]')].map(b => b.innerText.trim())"))
     close_tab("chrome://setup")
@@ -628,7 +637,7 @@ def buttons_contrast(part):
     b = window_bounds(part)
     from PIL import ImageGrab
     right, top = max(b["left"], 0) + b["width"], max(b["top"], 0)
-    grey = ImageGrab.grab().crop((right - 175, top + 6, right - 12, top + 30)).convert("L")
+    grey = ImageGrab.grab().crop((right - 135, top + 6, right - 12, top + 30)).convert("L")
     low, high = grey.getextrema()
     return high - low
 
@@ -743,7 +752,7 @@ foreach ($win in $a::RootElement.FindAll($w::Children, $c)) {{
 
 def case_quickbar():
     """New tab opens a search bar over the page, once it is turned on."""
-    QB, T, ENTER, ESC, DOWN = "wren.new_tab.quick_bar", 0x54, 0x0D, 0x1B, 0x28
+    QB = "wren.new_tab.quick_bar"
     prefs({**BASE, "helium.browser.layout": 2})
     start("https://example.com")
     time.sleep(7)
@@ -815,6 +824,12 @@ def case_quickbar():
 
     set_pref("browser.theme.color_scheme2", 2); time.sleep(1)
     activate("example.org"); key(T, ctrl=True); type_text("exam"); time.sleep(1); shot("13-dark"); key(ESC)
+    # The quick bar wears the theme too.
+    for name, scheme in (("Dusk", 1), ("Fairy", 2), ("Fairy", 1)):
+        activate("chrome://settings"); js("chrome://settings", MODE + f"('{scheme}')")
+        say(js("chrome://settings", PICK + f"('{name}')") is True, f"picked {name}"); time.sleep(1.5)
+        activate("example.org"); key(T, ctrl=True); type_text("exam"); time.sleep(1)
+        shot(f"14-{name.lower()}-{'dark' if scheme == 2 else 'light'}"); key(ESC)
     # Off again: back to the new tab page.
     set_pref(QB, False); activate("example.org"); n = len(pages())
     key(T, ctrl=True); time.sleep(2)
