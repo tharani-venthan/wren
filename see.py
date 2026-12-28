@@ -947,6 +947,43 @@ def lights_drawn():
 L = 0x4C
 
 
+def stay(first_move):
+    """The steps after which the Mac's window buttons were left behind, looked at one by one."""
+    prefs({**BASE, "helium.browser.layout": 2})
+    start("https://example.com")
+    time.sleep(8)
+    if first_move:
+        move_mouse(700, 420)
+
+    def look(when, part, shoot=False):
+        at = mac_hands.where()
+        print(f"{when}: mouse {at}, sidebar out {sidebar_out(part)}, window buttons drawn {lights_drawn()}, strength {mac_hands.lights_strength(RUNNING['pid'])}", flush=True)
+        if shoot:
+            shot(when.replace(" ", "-"))
+
+    look("start", "example.com")
+    set_pref("wren.sidebar.compact", True)
+    for n in range(4):
+        time.sleep(0.5); look(f"compact on +{n}", "chrome://settings")
+    call(browser_ws(), "Target.createTarget", {"url": "chrome://newtab"})
+    for n in range(6):
+        time.sleep(0.5); look(f"new tab +{n}", "chrome://newtab", n == 5)
+    activate("example.com")
+    for n in range(4):
+        time.sleep(0.5); look(f"first tab +{n}", "example.com", n == 3)
+    say(sidebar_out("example.com") == lights_drawn(), "the window buttons and the sidebar agree", (sidebar_out("example.com"), lights_drawn()))
+    move_mouse(720, 430); time.sleep(2); look("mouse moved", "example.com", True)
+    say(sidebar_out("example.com") == lights_drawn(), "and after the mouse moves", (sidebar_out("example.com"), lights_drawn()))
+
+
+def case_staystill():
+    stay(False)
+
+
+def case_staymouse():
+    stay(True)
+
+
 def case_compactfocus():
     """Compact sidebar, mouse left alone: asking for the address bar must bring out the sidebar it is in."""
     prefs({**BASE, "helium.browser.layout": 2, "wren.sidebar.compact": True})

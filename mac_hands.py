@@ -47,6 +47,11 @@ def click(x, y):
         post(Q.CGEventCreateMouseEvent(None, kind, (x, y), Q.kCGMouseButtonLeft)); time.sleep(0.06)
 
 
+def where():
+    at = Q.CGEventGetLocation(Q.CGEventCreate(None))
+    return (round(at.x), round(at.y))
+
+
 def picture():
     """The screen in ordinary web colours, at one pixel per point."""
     path = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "hands.png")
@@ -127,6 +132,13 @@ def menu(pid, title):
         if attr(item, "AXTitle") == title:
             return [str(attr(l, "AXTitle") or "") for m in attr(item, "AXChildren") or [] for l in attr(m, "AXChildren") or []]
     return None
+
+
+def lights_strength(pid):
+    """Whether the front window is the active one, which decides if the buttons are coloured or grey."""
+    from AppKit import NSWorkspace
+    front = NSWorkspace.sharedWorkspace().frontmostApplication()
+    return "active" if front and front.processIdentifier() == pid else f"behind {front.localizedName() if front else None}"
 
 
 def less_movement():
