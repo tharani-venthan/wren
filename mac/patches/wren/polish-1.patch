@@ -1658,6 +1658,34 @@
    } else {
      *override_titlebar_height = false;
      *titlebar_height = 0;
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -2266,6 +2266,11 @@
+ 
+ void BrowserView::RevealZenModeTopChromeImmediately() {
+   zen_top_chrome_animation_.Reset(1);
++  // Wren compact sidebar: the toolbar rides in the sidebar, so the sidebar has
++  // to come out with it. On its own the toolbar would be off the window's edge.
++  if (IsWrenCompactSidebar(browser_.get()) && ShouldDrawVerticalTabStrip()) {
++    zen_side_chrome_animation_.Reset(1);
++  }
+   if (vertical_tab_strip_region_view_) {
+     vertical_tab_strip_region_view_->UpdateInteriorMargin();
+   }
+@@ -3245,6 +3250,13 @@
+   LocationBar* location_bar = GetLocationBar();
+   location_bar->FocusLocation(is_user_initiated,
+                               /*clear_focus_if_failed=*/true);
++
++  // Wren: what was just shown stays for as long as the address bar has the
++  // keyboard. If it didn't get it, or a page took it straight back, nothing
++  // else would put it away until the mouse moved.
++  if (zen_mode_enabled_) {
++    UpdateZenModeRevealFromCursor();
++  }
+ }
+ 
+ void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 @@ -1233,9 +1233,35 @@
