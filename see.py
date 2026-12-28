@@ -23,7 +23,8 @@ if MAC and ON_GITHUB:
     print("may type and click:", mac_hands.trusted(), flush=True)
 RUNNING = {"pid": 0}
 os.makedirs(SHOTS, exist_ok=True)
-PROFILE = tempfile.mkdtemp(prefix="wren-see-")
+PROFILE = os.environ.get("WREN_PROFILE") or tempfile.mkdtemp(prefix="wren-see-")
+os.makedirs(PROFILE, exist_ok=True)
 SNAPS = os.path.join(PROFILE, "snaps")
 PORT = 9400 + os.getpid() % 400
 results = []
@@ -647,6 +648,48 @@ def longest_pause(events, name, keep=False):
         for over, dur, at, who, thread, what in sorted(busy, key=lambda x: -x[0])[:16]:
             print(f"    {over / 1000:6.1f} of {dur / 1000:6.1f} ms, from {at:6.1f}: {who} / {thread} :: {what}", flush=True)
     return wait / 1000
+
+
+# Dark-Side as test version 1 kept it: one fixed look, no light or dark versions.
+OLD_LOOK = {"wren.theme.enabled": True, "wren.theme.background": "#242424", "wren.theme.foreground": "#ffffff", "wren.theme.highlight": "#006ed7",
+            "wren.theme.accent": "#c91616", "wren.theme.coloring_mode": 2, "wren.theme.accent_from_page": True,
+            "wren.theme.accent_saturation_limit": 100, "wren.theme.contrast": 5}
+
+
+def case_upgradeold():
+    """Test version 1, used a little: a theme, tabs in the sidebar and a bookmark."""
+    prefs({**BASE, "helium.browser.layout": 2, **OLD_LOOK})
+    start("https://example.com")
+    time.sleep(6)
+    open_tab("chrome://bookmarks", 4)
+    js("chrome://bookmarks", "chrome.bookmarks.create({parentId: '1', title: 'Kept bird', url: 'https://example.org/bird'})")
+    say("Kept bird" in str(js("chrome://bookmarks", "chrome.bookmarks.search('Kept bird')")), "test version 1 has a bookmark")
+    p = get_prefs("wren.theme.background", "helium.browser.layout", "wren.new_tab.quick_bar") or {}
+    print("test version 1 settings:", p, flush=True)
+    activate("example.com"); shot("1-version-1")
+    if os.environ.get("LEAVE_OPEN"):
+        os._exit(0)  # Wren stays open, as on a friend's computer.
+
+
+def case_upgradenew():
+    """The new version on the same profile: everything is still there, and the new things work."""
+    start("https://example.com")
+    time.sleep(8)
+    say(not find("chrome://setup"), "setup doesn't open again for somebody who did it already", pages())
+    open_tab("chrome://settings/appearance", 6)
+    p = get_prefs("wren.theme.background", "helium.browser.layout", "wren.new_tab.quick_bar", "wren.theme.enabled") or {}
+    say(p.get("helium.browser.layout") == 2, "tabs are still in the sidebar", p)
+    say(p.get("wren.theme.enabled") is True and p.get("wren.theme.background") == "#242424", "the theme is still the one in use", p)
+    say("wren.new_tab.quick_bar" in p, "this is the new version: it has the quick bar setting", p)
+    names = js("chrome://settings", PICK + "('')")
+    say(len(names or []) >= 5, "Settings shows the new theme list", names)
+    open_tab("chrome://bookmarks", 4)
+    say("Kept bird" in str(js("chrome://bookmarks", "chrome.bookmarks.search('Kept bird')")), "the bookmark is still there")
+    activate("example.com"); shot("2-new-version")
+    set_pref(QB, True); activate("example.com"); n = len(pages())
+    key(T, ctrl=True); time.sleep(2); shot("3-quick-bar")
+    say(len(pages()) == n, "the quick bar opens over the page", pages())
+    key(ESC)
 
 
 def case_firstslidekept():

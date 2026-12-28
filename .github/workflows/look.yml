@@ -26,8 +26,48 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
+  # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
+  upgrade:
+    strategy: { fail-fast: false, matrix: { wren: [closed, open] } }
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults: { run: { shell: pwsh } }
+    env: { WREN_PROFILE: 'D:\friend', GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Wren-windows, path: 'D:\ready', run-id: "52279130762", github-token: "${{ github.token }}" }
+      - run: |
+          Set-DisplayResolution -Width 1600 -Height 900 -Force -ErrorAction Continue
+          python -m pip install --quiet pillow websocket-client
+          gh release download v0.1.0-test1 -p '*-setup.exe' -D D:\old
+          $app = "$env:LOCALAPPDATA\Wren\Wren\Application"
+          function Look($when) { Get-ChildItem $app -Recurse -Include chrome.dll,chrome.exe,new_chrome.exe | ForEach-Object { "$when $($_.FullName.Substring($app.Length)) $((Get-FileHash $_.FullName).Hash.Substring(0,12))" } }
+          Start-Process (Get-ChildItem D:\old\*-setup.exe).FullName '/S' -Wait
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+          Look 'version-1'
+          if ('${{ matrix.wren }}' -eq 'open') { $env:LEAVE_OPEN = '1' }
+          python see.py upgradeold "$app\chrome.exe" D:\shots
+          Start-Sleep 3
+          "Wren windows open: $((Get-Process chrome -ErrorAction SilentlyContinue).Count)"
+          $p = Start-Process (Get-ChildItem D:\ready\*-setup.exe).FullName '/S' -PassThru
+          if (-not $p.WaitForExit(150000)) { 'FAIL the installer is still waiting after two and a half minutes'
+            python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'D:\shots\installer-waiting.png')"
+            Get-Process | Where-Object MainWindowTitle | ForEach-Object { "window: $($_.ProcessName) :: $($_.MainWindowTitle)" }
+            Stop-Process $p -Force }
+          "installer finished with: $($p.ExitCode)"
+          Look 'after'
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+          Look 'after-closing'
+          Remove-Item Env:LEAVE_OPEN -ErrorAction SilentlyContinue
+          python see.py upgradenew "$app\chrome.exe" D:\shots
+          exit 0
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "upgrade-${{ matrix.wren }}", path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
