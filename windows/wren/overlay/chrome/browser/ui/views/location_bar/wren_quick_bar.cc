@@ -472,7 +472,9 @@ class QuickBarView : public views::BoxLayoutView,
         return false;
       default:
         return match.destination_url.is_valid() &&
-               !match.destination_url.SchemeIs(url::kJavaScriptScheme);
+               !match.destination_url.SchemeIs(url::kJavaScriptScheme) &&
+               (!AutocompleteMatch::IsSearchType(match.type) ||
+                match.destination_url.SchemeIsHTTPOrHTTPS());
     }
   }
 
@@ -493,10 +495,11 @@ class QuickBarView : public views::BoxLayoutView,
         !engines) {
       return false;
     }
-    const TemplateURL* engine =
-        engines->GetTemplateURLForKeyword(text.substr(0, space));
-    return engine &&
-           engine->is_active() == TemplateURLData::ActiveStatus::kTrue;
+    const TemplateURL* engine = engines->GetTemplateURLForKeyword(
+        base::ToLowerASCII(text.substr(0, space)));
+    // An extension's own nickname only works in the address bar.
+    return engine && engine->type() != TemplateURL::OMNIBOX_API_EXTENSION &&
+           engine->CanBeUsedForKeywordMatching();
   }
 
   // Before anything is typed: the New Tab page, and the first bookmarks.

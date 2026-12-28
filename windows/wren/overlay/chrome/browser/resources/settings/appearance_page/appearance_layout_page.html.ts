@@ -71,7 +71,7 @@ export function getHtml(this: SettingsAppearanceLayoutPageElement) {
   <settings-toggle-button class="hr"
       pref-key="wren.new_tab.quick_bar"
       label="Open a quick bar for new tabs"
-      sub-label="New tab shows a search bar over the page you're on, instead of the new tab page. Return opens what you pick in a new tab.">
+      sub-label="New tab shows a search bar over the page you're on, instead of the new tab page. What you pick opens in a new tab.">
   </settings-toggle-button>
   <settings-toggle-button class="hr"
       pref-key="wren.link_preview"
