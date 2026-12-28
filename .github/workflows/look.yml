@@ -3,11 +3,10 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
-    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
-        build: ["52303587689"]
+        build: ["52345259316"]
         name: [all]
         case: [quickbar, looks, themes, setup, settings, sidebar, menu, newtab, peek, lasttab, lasttabtop, smoothplain, smoothsaver, smoothhover, compactfocus]
     runs-on: windows-2025
@@ -28,8 +27,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
   upgrade:
-    if: ${{ false }}
-    strategy: { fail-fast: false, matrix: { wren: [shown] } }
+    strategy: { fail-fast: false, matrix: { wren: [closed, open, shown] } }
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
@@ -37,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: Wren-windows, path: 'D:\ready', run-id: "52303587689", github-token: "${{ github.token }}" }
+        with: { name: Wren-windows, path: 'D:\ready', run-id: "52345259316", github-token: "${{ github.token }}" }
       - run: |
           Set-DisplayResolution -Width 1600 -Height 900 -Force -ErrorAction Continue
           python -m pip install --quiet pillow websocket-client
@@ -78,12 +76,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, build: "52303580576", group: "staystill staymouse compactfocus lights sidebar menu" }
           - { os: macos-15, build: "52303580576", group: "staystill staymouse compactfocus lights sidebar menu" }
           - { os: macos-26, build: "52303580576", group: "setup themes looks quickbar" }
           - { os: macos-15, build: "52303580576", group: "setup themes looks quickbar" }
           - { os: macos-26, build: "52303580576", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
-          - { os: macos-15, build: "52303580576", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -108,6 +104,7 @@ jobs:
         with: { name: "mac-shots-${{ strategy.job-index }}", path: ~/shots, retention-days: 3 }
   # The same for a friend with a Mac: version 1, used a little, then the new app put in its place.
   upgrade-mac:
+    if: ${{ false }}
     strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
