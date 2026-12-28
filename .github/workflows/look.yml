@@ -28,8 +28,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
   upgrade:
-    if: ${{ false }}
-    strategy: { fail-fast: false, matrix: { wren: [closed, open] } }
+    strategy: { fail-fast: false, matrix: { wren: [shown] } }
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
@@ -48,16 +47,18 @@ jobs:
           Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           Look 'version-1'
           "new installer: $((Get-ChildItem D:\ready\*-setup.exe).Name)"
-          if ('${{ matrix.wren }}' -eq 'open') { $env:LEAVE_OPEN = '1' }
+          if ('${{ matrix.wren }}' -ne 'closed') { $env:LEAVE_OPEN = '1' }
           python see.py upgradeold "$app\chrome.exe" D:\shots
           Start-Sleep 3
           "Wren windows open: $((Get-Process chrome -ErrorAction SilentlyContinue).Count)"
+          if ('${{ matrix.wren }}' -eq 'shown') { ./installer_shown.ps1 $app } else {
           $p = Start-Process (Get-ChildItem D:\ready\*-setup.exe).FullName '/S' -PassThru
           if (-not $p.WaitForExit(150000)) { 'FAIL the installer is still waiting after two and a half minutes'
             python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'D:\shots\installer-waiting.png')"
             Get-Process | Where-Object MainWindowTitle | ForEach-Object { "window: $($_.ProcessName) :: $($_.MainWindowTitle)" }
             Stop-Process $p -Force }
           "installer finished with: $($p.ExitCode)"
+          }
           Look 'after'
           Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
           Look 'after-closing'
@@ -121,8 +122,8 @@ jobs:
           for pair in upgrade keychain; do
             export WREN_PROFILE="$HOME/friend-$pair"
             [ $pair = keychain ] && export REAL_KEYCHAIN=1
-            put old;   python3 see.py ${pair}old /Applications/Wren.app "$HOME/shots" || echo "FAIL ${pair}old stopped early"; pkill -x Wren; sleep 3
-            put ready; python3 see.py ${pair}new /Applications/Wren.app "$HOME/shots" || echo "FAIL ${pair}new stopped early"; pkill -x Wren; sleep 3
+            put old;   python3 see.py ${pair}old /Applications/Wren.app "$HOME/shots" || echo "FAIL ${pair}old stopped early"; pkill -x Wren || true; sleep 3
+            put ready; python3 see.py ${pair}new /Applications/Wren.app "$HOME/shots" || echo "FAIL ${pair}new stopped early"; pkill -x Wren || true; sleep 3
           done
           exit 0
       - if: always()
