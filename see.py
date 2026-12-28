@@ -514,6 +514,17 @@ def look_inside(events, name):
     print(f"  {name}: decisions {dict(collections.Counter(e.get('args', {}).get('reason') for e in inside if e.get('name') == 'SendBeginFrameDecision'))}", flush=True)
 
 
+def interface_gaps(events):
+    """Milliseconds between the frames Wren's own interface was given while the window was being laid out.
+    Web pages are left out: Energy Saver is meant to limit those."""
+    steps = sorted(e["ts"] for e in events if e.get("name") == "BrowserView::Layout" and e.get("ph") in ("X", "B"))
+    if len(steps) < 5:
+        return []
+    browser = {e["pid"] for e in events if e.get("ph") == "M" and e.get("name") == "process_name" and e["args"]["name"] == "Browser"}
+    t = sorted(e["ts"] for e in events if e.get("name") == "Scheduler::BeginFrame" and e["pid"] in browser and steps[0] <= e["ts"] <= steps[-1] + 20000)
+    return [round((b - a) / 1000, 1) for a, b in zip(t, t[1:])]
+
+
 def slide_gaps(events):
     """Milliseconds between the frames shown while the sidebar was moving, and only then:
     from the first to the last time the window was laid out."""
@@ -553,7 +564,11 @@ def smooth(saver_state):
         if turn in (4, 5):
             look_inside(events, "hide" if value else "show")
         if turn >= 2:
-            slides.append(len(moving)); results_ms += moving; apart[value] += moving
+            # Turning compact on slides the sidebar away. Turning it off puts it in place at once,
+            # so there is no slide to see: there, only what the interface was given counts.
+            apart[value] += interface_gaps(events)
+            if value:
+                slides.append(len(moving)); results_ms += moving
         print(f"sidebar {'hides' if value else 'shows'}: {len(gaps) + 1} frames, gaps ms {gaps[:24]}", flush=True)
         if value:
             # What held frames back, and how often the browser's own interface was asked to draw.
@@ -570,10 +585,10 @@ def smooth(saver_state):
             print(f"  decisions {dict(reasons)}; interface frame gaps {ui_gaps[:16]}; interface intervals {dict(intervals)}; layouts {layouts}; {dict(names.most_common(6))}", flush=True)
     typical = sorted(results_ms)[len(results_ms) // 2] if results_ms else None
     print(f"{len(results_ms)} gaps from {len(slides)} slides, {sum(g > 25 for g in results_ms)} of them over 25 ms", flush=True)
-    say(len(slides) == 6 and all(n >= 3 for n in slides), "every slide after the warm-up could be measured", slides)
+    say(len(slides) == 3 and all(n >= 5 for n in slides), "every slide after the warm-up could be measured", slides)
     for value, gaps in apart.items():
         late = sum(g > 25 for g in gaps)
-        say(bool(gaps) and late <= len(gaps) * 0.15, f"{'hiding' if value else 'showing'} the sidebar keeps the full rate from start to end", f"{late} of {len(gaps)} gaps over 25 ms")
+        say(len(gaps) >= 15 and late <= len(gaps) * 0.15, f"{'hiding' if value else 'bringing back'} the sidebar: the interface keeps the full rate from start to end", f"{late} of {len(gaps)} gaps over 25 ms")
     print(f"typical gap between frames: {typical} ms (16.7 is 60 a second, 33 is 30 a second)", flush=True)
     say(SLID["layouts"] >= 5, "the sidebar really slid (the window was laid out on each step)", f"{SLID['layouts']} layouts while hiding")
     return typical
@@ -593,7 +608,8 @@ def case_smoothhover():
     left, middle = max(b["left"], 0), max(b["top"], 0) + 300
     for turn in range(3):
         for name, x in (("out", left + 12), ("away", 800)):
-            move_mouse(800 if name == "out" else x - 100, middle); time.sleep(1)
+            # Out starts with the mouse over the page; away starts with it resting on the sidebar.
+            move_mouse(800 if name == "out" else left + 100, middle); time.sleep(1)
             events = trace_while("example.com", lambda: move_mouse(x, middle + turn), 2.0)
             moving = slide_gaps(events)
             print(f"{'warm-up, ' if turn == 0 else ''}{name} while moving: gaps ms {moving}", flush=True)
