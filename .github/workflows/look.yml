@@ -3,6 +3,7 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
@@ -25,22 +26,20 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
-  # Turned on once the Mac build has finished (set its run number below).
   mac:
-    if: ${{ false }}
-    strategy: { fail-fast: false, matrix: { case: [setup, themes, lights, sidebar, lasttab, lasttabtop, newtab, peek, settings] } }
+    strategy: { fail-fast: false, matrix: { build: ["52183717848"], case: [lights, menu, sidebar, lasttab, lasttabtop, newtab, peek, settings, smoothplain, smoothsaver] } }
     runs-on: macos-26
     timeout-minutes: 20
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: Wren-mac, path: ready, run-id: "MAC_RUN", github-token: "${{ github.token }}" }
+        with: { name: Wren-mac, path: ready, run-id: "${{ matrix.build }}", github-token: "${{ github.token }}" }
       - run: |
           hdiutil attach -nobrowse -mountpoint /tmp/w ready/*.dmg >/dev/null
           cp -R /tmp/w/Wren.app /Applications/
           codesign --verify --deep --strict /Applications/Wren.app && echo signature-ok
-          python3 -m pip install --quiet --break-system-packages websocket-client
+          python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
           python3 see.py ${{ matrix.case }} /Applications/Wren.app "$HOME/shots"
       - if: always()
         uses: actions/upload-artifact@v4

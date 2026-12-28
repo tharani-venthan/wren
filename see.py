@@ -16,6 +16,12 @@ CASE, APP, SHOTS = sys.argv[1], sys.argv[2], sys.argv[3]
 WIN = platform.system() == "Windows"
 MAC = platform.system() == "Darwin"
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
+# Real typing and clicking: never on a computer somebody is using.
+HANDS = WIN or (MAC and ON_GITHUB)
+if MAC and ON_GITHUB:
+    import mac_hands
+    print("may type and click:", mac_hands.trusted(), flush=True)
+RUNNING = {"pid": 0}
 os.makedirs(SHOTS, exist_ok=True)
 PROFILE = tempfile.mkdtemp(prefix="wren-see-")
 SNAPS = os.path.join(PROFILE, "snaps")
@@ -50,6 +56,7 @@ def start(*urls, first_run=False):
         os.makedirs(SNAPS, exist_ok=True)
     # start(None) opens Wren with no address, as a person does.
     proc = subprocess.Popen(args + ([] if urls == (None,) else list(urls or ["about:blank"])), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    RUNNING["pid"] = proc.pid
     for _ in range(60):
         try:
             targets(); return proc
@@ -171,13 +178,18 @@ def shot(name):
 def move_mouse(x, y):
     if WIN:
         ctypes.windll.user32.SetCursorPos(int(x), int(y))
+    elif HANDS:
+        mac_hands.move(x, y)
     time.sleep(0.3)
 
 
 def click_screen(x, y):
-    """A real mouse click at a place on the screen (Windows only)."""
-    if not WIN:
+    """A real mouse click at a place on the screen."""
+    if not HANDS:
         return False
+    if MAC:
+        mac_hands.click(x, y); time.sleep(1.5)
+        return True
     u = ctypes.windll.user32
     u.SetCursorPos(int(x), int(y)); time.sleep(0.3)
     u.mouse_event(2, 0, 0, 0, 0); time.sleep(0.06); u.mouse_event(4, 0, 0, 0, 0)
@@ -194,9 +206,12 @@ def window_bounds(part):
 
 
 def key(vk, ctrl=False):
-    """A real key press, as from the keyboard (Windows only)."""
-    if not WIN:
+    """A real key press, as from the keyboard (on the Mac, ctrl means Command)."""
+    if not HANDS:
         return False
+    if MAC:
+        mac_hands.key(vk, ctrl)
+        return True
     u = ctypes.windll.user32
     if ctrl:
         u.keybd_event(0x11, 0, 0, 0)
@@ -266,7 +281,7 @@ def case_lasttabtop():
     after = pages()
     say(len(after) == 1 and ("newtab" in after[0] or "new-tab-page" in after[0]), "with no pinned tabs, closing the only tab left a new tab and the window stayed", after)
     shot("1-window-still-open")
-    if WIN:
+    if HANDS:
         # The same with the keyboard: Ctrl+W on the last tab.
         key(0x57, ctrl=True)
         say(len(pages()) == 1, "Ctrl+W on the last tab kept the window with one tab", pages())
@@ -334,7 +349,7 @@ def case_peek():
     say(there is None or there == here, "it opened as a panel in the same window, not as a new window", f"page window {here}, link window {there}")
     say(any("example.com" in u for u in pages()), "the page under it is untouched", pages())
     shot("1-preview-open")
-    if WIN:
+    if HANDS:
         key(0x1B)  # Esc
         time.sleep(1)
         gone = [(t["type"], t["url"]) for t in targets()]
@@ -380,9 +395,30 @@ def case_menu():
         shot("3-menu-closed")
         still = pages()
         say(any("example.com" in u for u in still), "the window is still there after opening and closing the menu", still)
+    if MAC and HANDS:
+        everything = mac_hands.all_names(RUNNING["pid"])
+        print("named parts:", everything, flush=True)
+        dots = [n for n in everything if n[1].startswith(("Wren", "Customize and control", "Menu")) and n[0] in ("AXPopUpButton", "AXMenuButton", "AXButton") and n[2] and n[2][1] < 200]
+        say(not dots, "no three-dot menu button in the window", dots)
+        view = mac_hands.menu(RUNNING["pid"], "View")
+        say(bool(view) and any("ranslate" in v for v in view) and any("ustomi" in v for v in view), "the View menu at the top of the screen has Customise and Translate", view)
     prefs_now = set_pref("helium.browser.show_menu_button", True)
     activate("example.com")
     shot("4-three-dots-turned-back-on")
+
+
+def lights_line_up(where):
+    """The window buttons and the buttons beside them share one middle line."""
+    if not (MAC and HANDS):
+        return
+    place = lights_box()
+    if not place:
+        say(False, f"{where}: found the window buttons", mac_hands.all_names(RUNNING["pid"])[:20]); return
+    middle = place[1] + place[3] / 2
+    beside = [(n, b, b[1] + b[3] / 2) for _, n, b in mac_hands.all_names(RUNNING["pid"]) if b and 12 < b[3] < 48 and b[2] < 300 and b[0] >= place[0] + place[2] - 2 and b[1] < place[1] + place[3] and b[1] + b[3] > place[1]]
+    beside.sort(key=lambda r: r[1][0])
+    print(f"{where}: lights {[round(v, 1) for v in place]} middle {middle}; beside {beside[:8]}", flush=True)
+    say(bool(beside) and abs(beside[0][2] - middle) <= 1.5, f"{where}: the window buttons line up with the row beside them", (middle, beside[:2]))
 
 
 def case_lights():
@@ -391,6 +427,7 @@ def case_lights():
     start("https://example.com")
     time.sleep(8)
     shot("1-normal-sidebar")
+    lights_line_up("the sidebar")
     set_pref("wren.sidebar.compact", True)
     time.sleep(1)
     # A new tab puts the cursor in the address bar, which is in the sidebar.
@@ -403,6 +440,7 @@ def case_lights():
     set_pref("helium.browser.layout", 0)
     activate("example.com")
     shot("4-tabs-on-top")
+    lights_line_up("tabs on top")
 
 
 SLID = {"layouts": 0}
@@ -523,8 +561,11 @@ def get_prefs(*names):
 
 
 def windows_dark(dark):
-    """Switches Windows itself (apps and system) to dark or light, as its Settings app does."""
-    if not WIN:
+    """Switches the computer itself to dark or light, as its Settings app does."""
+    if not HANDS:
+        return
+    if MAC:
+        mac_hands.dark(dark)
         return
     for name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
         subprocess.run(["reg", "add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", name, "/t", "REG_DWORD", "/d", "0" if dark else "1", "/f"], stdout=subprocess.DEVNULL, check=False)
@@ -533,14 +574,20 @@ def windows_dark(dark):
     time.sleep(4)
 
 
+def screen():
+    if MAC:
+        return mac_hands.picture()
+    from PIL import ImageGrab
+    return ImageGrab.grab()
+
+
 def frame_colour(part):
     """The colour of the window itself, low in the sidebar where nothing is drawn."""
     b = window_bounds(part)
-    if not (WIN and b):
+    if not (HANDS and b):
         return None
-    from PIL import ImageGrab
     x, y = max(b["left"], 0) + 60, max(b["top"], 0) + b["height"] - 150
-    return "#%02x%02x%02x" % ImageGrab.grab().getpixel((x, y))[:3]
+    return "#%02x%02x%02x" % screen().getpixel((x, y))[:3]
 
 
 def light(colour):
@@ -632,12 +679,29 @@ def near(a, b, by=4):
     return bool(a and b) and all(abs(int(a[i:i + 2], 16) - int(b[i:i + 2], 16)) <= by for i in (1, 3, 5))
 
 
+def lights_box():
+    """The box around the Mac's close, minimise and zoom buttons."""
+    found = [b for sub in ("AXCloseButton", "AXMinimizeButton", "AXFullScreenButton", "AXZoomButton") for b in mac_hands.boxes(RUNNING["pid"], subrole=sub)[:1]]
+    if not found:
+        return None
+    l, t = min(b[0] for b in found), min(b[1] for b in found)
+    return (l, t, max(b[0] + b[2] for b in found) - l, max(b[1] + b[3] for b in found) - t)
+
+
 def buttons_contrast(part):
     """How far the window buttons stand out from the window behind them, in brightness."""
     b = window_bounds(part)
-    from PIL import ImageGrab
-    right, top = max(b["left"], 0) + b["width"], max(b["top"], 0)
-    grey = ImageGrab.grab().crop((right - 135, top + 6, right - 12, top + 30)).convert("L")
+    left, top = max(b["left"], 0), max(b["top"], 0)
+    right = left + b["width"]
+    if MAC:
+        # The three lights are coloured, so look for how far any colour is from the window's.
+        place = lights_box()
+        if not place:
+            return 0
+        from PIL import ImageChops, Image
+        part_of = screen().crop([round(v) for v in (place[0] - 4, place[1] - 4, place[0] + place[2] + 4, place[1] + place[3] + 4)])
+        return max(high for _, high in ImageChops.difference(part_of, Image.new("RGB", part_of.size, part_of.getpixel((0, 0)))).getextrema())
+    grey = screen().crop((right - 135, top + 6, right - 12, top + 30)).convert("L")
     low, high = grey.getextrema()
     return high - low
 
@@ -666,14 +730,14 @@ def case_themes():
     say(p.get(BG) == "#2a211a", "choosing Dark in Wren puts the dark version in use", p)
     activate("example.com"); time.sleep(1)
     after = frame_colour("example.com")
-    if WIN:
+    if HANDS:
         say(light(before) and not light(after), "the window itself went from light to dark", f"{before} to {after}")
     shot("3-window-dark")
     js("chrome://settings", MODE + "('0')"); time.sleep(2.5)
     say(get_prefs(BG).get(BG) == "#faf6f0", "back on Auto with a light computer, it is light again", get_prefs(BG))
-    if WIN:
+    if HANDS:
         windows_dark(True)
-        say(get_prefs(BG).get(BG) == "#2a211a", "when Windows itself goes dark, so does the theme", get_prefs(BG))
+        say(get_prefs(BG).get(BG) == "#2a211a", "when the computer itself goes dark, so does the theme", get_prefs(BG))
         activate("example.com"); time.sleep(1)
         shot("4-windows-dark")
         say(not light(frame_colour("example.com")), "and the window with it", frame_colour("example.com"))
@@ -714,7 +778,10 @@ def case_looks():
 
 
 def type_text(text):
-    """Types on the real keyboard (Windows only)."""
+    """Types on the real keyboard."""
+    if MAC:
+        mac_hands.type_text(text)
+        return
     u = ctypes.windll.user32
     for ch in text:
         code = u.VkKeyScanW(ord(ch)); vk, shift = code & 0xFF, code >> 8 & 1
@@ -732,7 +799,10 @@ def shown(part):
 
 
 def place_of(name):
-    """The middle of the button with this name on the screen, through Windows' own accessibility."""
+    """The middle of the button with this name on the screen, through the computer's own accessibility."""
+    if MAC:
+        found = mac_hands.boxes(RUNNING["pid"], name=name)
+        return (found[0][0] + found[0][2] / 2, found[0][1] + found[0][3] / 2) if found else None
     script = f"""
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $a = [System.Windows.Automation.AutomationElement]
@@ -766,7 +836,7 @@ def case_quickbar():
         js("chrome://bookmarks", f"chrome.bookmarks.create({{parentId: '1', title: {json.dumps(title)}, url: {json.dumps(url)}}})")
     close_tab("chrome://bookmarks"); close_tab("chrome://settings")
     activate("example.com")
-    if not WIN:
+    if not HANDS:
         shot("2-no-keyboard-here"); return
     move_mouse(1250, 760)
     click_in_page("example.com", "document.querySelector('h1')")
@@ -797,7 +867,11 @@ def case_quickbar():
 
     # Typed and entered at once, with no wait for the list.
     key(T, ctrl=True); type_text("example.net")
-    ctypes.windll.user32.keybd_event(ENTER, 0, 0, 0); ctypes.windll.user32.keybd_event(ENTER, 0, 2, 0); time.sleep(4)
+    if MAC:
+        mac_hands.key(ENTER, wait=0)
+    else:
+        ctypes.windll.user32.keybd_event(ENTER, 0, 0, 0); ctypes.windll.user32.keybd_event(ENTER, 0, 2, 0)
+    time.sleep(4)
     say(any("example.net" in u for u in pages()), "typing fast and pressing Enter goes to what was typed", pages())
 
     key(T, ctrl=True); key(DOWN); shot("8-second-line"); key(ENTER); time.sleep(4)
