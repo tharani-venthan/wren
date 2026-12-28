@@ -9,7 +9,7 @@ from ApplicationServices import (AXUIElementCopyAttributeValue, AXUIElementCreat
 from PIL import Image, ImageCms
 
 # The Windows key numbers see.py uses, as Mac ones.
-CODES = {0x54: 17, 0x57: 13, 0x0D: 36, 0x1B: 53, 0x28: 125}
+CODES = {0x54: 17, 0x4C: 37, 0x57: 13, 0x0D: 36, 0x1B: 53, 0x28: 125}
 
 
 def post(event):

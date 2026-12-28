@@ -8,7 +8,7 @@ jobs:
       matrix:
         build: ["52236115369"]
         name: [all]
-        case: [smoothsaver, smoothplain, smoothhover]
+        case: [compactfocus]
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
@@ -27,7 +27,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], build: ["52264769559"], group: ["smoothsaver smoothhover smoothplain"] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], build: ["52264769559"], group: ["compactfocus"] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }

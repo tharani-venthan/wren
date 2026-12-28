@@ -922,6 +922,67 @@ foreach ($win in $a::RootElement.FindAll($w::Children, $c)) {{
     return spots[0] if spots else None
 
 
+def address_bar_at():
+    """The middle of the address bar on the screen, wherever it is (also when it has slid out of view)."""
+    if MAC:
+        found = mac_hands.boxes(RUNNING["pid"], name="Address and search bar", role="AXTextField")
+        return (found[0][0] + found[0][2] / 2, found[0][1] + found[0][3] / 2) if found else None
+    return place_of("Address and search bar")
+
+
+def sidebar_out(part):
+    """Whether the compact sidebar is out, by where its address bar is."""
+    at, b = address_bar_at(), window_bounds(part)
+    return bool(at and b and at[0] > max(b["left"], 0) + 20)
+
+
+def lights_drawn():
+    """Whether the Mac's red, yellow and green buttons can be seen, from the picture."""
+    if not MAC:
+        return None
+    im = screen().crop((6, 36, 82, 66))
+    return sum(1 for p in im.getdata() if max(p) - min(p) > 90) > 150
+
+
+L = 0x4C
+
+
+def case_compactfocus():
+    """Compact sidebar, mouse left alone: asking for the address bar must bring out the sidebar it is in."""
+    prefs({**BASE, "helium.browser.layout": 2, "wren.sidebar.compact": True})
+    start("https://example.com")
+    time.sleep(7)
+    move_mouse(700, 420)
+    click_in_page("example.com", "document.querySelector('h1, p')"); time.sleep(2)
+
+    def together(when, part, out):
+        time.sleep(1.5)
+        is_out, lights = sidebar_out(part), lights_drawn()
+        say(is_out == out, f"{when}: the sidebar is {'out' if out else 'away'}", f"address bar at {address_bar_at()}")
+        if MAC:
+            say(lights == out, f"{when}: the window buttons are {'shown' if out else 'hidden'} with it", lights)
+
+    together("at rest", "example.com", False); shot("1-at-rest")
+    key(L, ctrl=True)
+    together("asked for the address bar", "example.com", True); shot("2-address-bar")
+    type_text("example.org"); time.sleep(0.5); shot("3-typed"); key(ENTER); time.sleep(3)
+    say(any("example.org" in u for u in pages()), "what was typed there opened", pages())
+    together("after going there", "example.org", False); shot("4-after")
+    key(L, ctrl=True); key(ESC); key(ESC)
+    n = len(pages())
+    key(T, ctrl=True); time.sleep(1); shot("5-new-tab")
+    say(len(pages()) == n + 1, "a new tab opened", pages())
+    together("on a new tab", "chrome://newtab", True)
+    type_text("example.net"); time.sleep(0.5); shot("6-new-tab-typed"); key(ENTER); time.sleep(3)
+    say(any("example.net" in u for u in pages()), "what was typed on the new tab opened", pages())
+    together("after going there from the new tab", "example.net", False); shot("7-after")
+    # A new tab made by something else, then back to the first one, all without the mouse.
+    open_tab("chrome://newtab", 3); shot("8-tab-made-by-a-page")
+    print("made by a page: sidebar out", sidebar_out("chrome://newtab"), "window buttons", lights_drawn(), flush=True)
+    activate("example.org")
+    together("back on the first tab", "example.org", False); shot("9-back")
+
+
 def case_quickbar():
     """New tab opens a search bar over the page, once it is turned on."""
     QB = "wren.new_tab.quick_bar"
