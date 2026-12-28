@@ -28,6 +28,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
   upgrade:
+    if: ${{ false }}
     strategy: { fail-fast: false, matrix: { wren: [shown] } }
     runs-on: windows-2025
     timeout-minutes: 20
@@ -73,13 +74,16 @@ jobs:
         with: { name: "upgrade-${{ matrix.wren }}", path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
-    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, build: "52281688211", group: "firstslidekept firstslide" }
-          - { os: macos-15, build: "52281688211", group: "firstslidekept firstslide" }
+          - { os: macos-26, build: "52303580576", group: "staystill staymouse compactfocus lights sidebar menu" }
+          - { os: macos-15, build: "52303580576", group: "staystill staymouse compactfocus lights sidebar menu" }
+          - { os: macos-26, build: "52303580576", group: "setup themes looks quickbar" }
+          - { os: macos-15, build: "52303580576", group: "setup themes looks quickbar" }
+          - { os: macos-26, build: "52303580576", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
+          - { os: macos-15, build: "52303580576", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -112,7 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: Wren-mac, path: ready, run-id: "52281688211", github-token: "${{ github.token }}" }
+        with: { name: Wren-mac, path: ready, run-id: "52303580576", github-token: "${{ github.token }}" }
       - run: |
           python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
           gh release download v0.1.0-test1 -p '*.dmg' -D old
