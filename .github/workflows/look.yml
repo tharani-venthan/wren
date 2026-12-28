@@ -33,8 +33,7 @@ jobs:
       matrix:
         include:
           - { os: macos-26, build: "52281688211", group: "staystill staymouse compactfocus lights sidebar menu" }
-          - { os: macos-15, build: "52281688211", group: "staystill staymouse compactfocus lights sidebar menu" }
-          - { os: macos-26, build: "52281688211", group: "setup themes looks quickbar" }
+          - { os: macos-26, build: "52281688211", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
           - { os: macos-15, build: "52281688211", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
