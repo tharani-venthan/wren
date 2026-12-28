@@ -3,13 +3,12 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
-    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
-        build: ["52279130762"]
+        build: ["52303587689"]
         name: [all]
-        case: [firstslide]
+        case: [quickbar, looks, themes, setup, settings, sidebar, menu, newtab, peek, lasttab, lasttabtop, smoothplain, smoothsaver, smoothhover, compactfocus]
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
@@ -36,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: Wren-windows, path: 'D:\ready', run-id: "52279130762", github-token: "${{ github.token }}" }
+        with: { name: Wren-windows, path: 'D:\ready', run-id: "52303587689", github-token: "${{ github.token }}" }
       - run: |
           Set-DisplayResolution -Width 1600 -Height 900 -Force -ErrorAction Continue
           python -m pip install --quiet pillow websocket-client
@@ -46,6 +45,7 @@ jobs:
           Start-Process (Get-ChildItem D:\old\*-setup.exe).FullName '/S' -Wait
           Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           Look 'version-1'
+          "new installer: $((Get-ChildItem D:\ready\*-setup.exe).Name)"
           if ('${{ matrix.wren }}' -eq 'open') { $env:LEAVE_OPEN = '1' }
           python see.py upgradeold "$app\chrome.exe" D:\shots
           Start-Sleep 3
@@ -61,6 +61,9 @@ jobs:
           Look 'after-closing'
           Remove-Item Env:LEAVE_OPEN -ErrorAction SilentlyContinue
           python see.py upgradenew "$app\chrome.exe" D:\shots
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+          Look 'after-reopening'
+          "version now: $((Get-Item "$app\chrome.exe").VersionInfo.ProductVersion)"
           exit 0
       - if: always()
         uses: actions/upload-artifact@v4

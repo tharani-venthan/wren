@@ -686,7 +686,7 @@ def case_upgradenew():
     open_tab("chrome://bookmarks", 4)
     say("Kept bird" in str(js("chrome://bookmarks", "chrome.bookmarks.search('Kept bird')")), "the bookmark is still there")
     activate("example.com"); shot("2-new-version")
-    set_pref(QB, True); activate("example.com"); n = len(pages())
+    set_pref("wren.new_tab.quick_bar", True); activate("example.com"); n = len(pages())
     key(T, ctrl=True); time.sleep(2); shot("3-quick-bar")
     say(len(pages()) == n, "the quick bar opens over the page", pages())
     key(ESC)
