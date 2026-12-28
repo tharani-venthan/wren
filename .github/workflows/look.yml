@@ -3,6 +3,7 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
@@ -27,8 +28,14 @@ jobs:
         with: { name: "win-${{ matrix.case }}-${{ matrix.name }}", path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
-    if: ${{ false }}
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], build: ["52264769559"], group: ["staystill staymouse lights smoothsaver smoothhover"] } }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, build: "52281688211", group: "staystill staymouse compactfocus lights sidebar menu" }
+          - { os: macos-15, build: "52281688211", group: "staystill staymouse compactfocus lights sidebar menu" }
+          - { os: macos-26, build: "52281688211", group: "setup themes looks quickbar" }
+          - { os: macos-15, build: "52281688211", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
