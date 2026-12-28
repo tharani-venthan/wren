@@ -41,9 +41,9 @@ def prefs(values):
     json.dump(d, open(os.path.join(PROFILE, "Default", "Preferences"), "w"))
 
 
-def start(*urls):
+def start(*urls, first_run=False):
     exe = APP if WIN else os.path.join(APP, "Contents", "MacOS", "Wren")
-    args = [exe, f"--user-data-dir={PROFILE}", "--no-first-run", "--no-default-browser-check", "--window-position=0,0",
+    args = [exe, f"--user-data-dir={PROFILE}", *([] if first_run else ["--no-first-run"]), "--no-default-browser-check", "--window-position=0,0",
             "--window-size=1300,800", f"--remote-debugging-port={PORT}", "--remote-allow-origins=*"]
     if MAC:
         args += ["--use-mock-keychain", f"--wren-snapshot-dir={SNAPS}"]
@@ -554,8 +554,8 @@ SCHEME = "browser.theme.color_scheme2"
 def case_setup():
     """A brand-new Wren: setup from the first screen to browsing, then opened again."""
     windows_dark(False)
-    prefs({})
-    start(None)
+    # As a person starts it: no saved settings, no switch that skips setup.
+    start(None, first_run=True)
     time.sleep(9)
     say(find("chrome://setup") is not None, "a new Wren opens setup by itself", pages())
     if not find("chrome://setup"):
@@ -607,6 +607,32 @@ PICK = """(name => { const walk = (n, out) => { if (n.shadowRoot) walk(n.shadowR
   const b = all.find(b => b.dataset.theme === name); if (!b) return null; b.scrollIntoView({block: 'center'}); b.click(); return true; })"""
 
 
+MODE = """(value => { const walk = (n, out) => { if (n.shadowRoot) walk(n.shadowRoot, out); for (const c of n.children || []) walk(c, out);
+  if (n.dataset && n.dataset.scheme) out.push(n); return out; }; const all = walk(document.body, []);
+  const b = all.find(b => b.dataset.scheme === value); if (!b) return all.length + ' light or dark buttons'; b.click(); return true; })"""
+
+# What each theme's window, active tab and address bar should be, from the
+# same sums as setup's preview (lib/themes.ts).
+LOOKS = {
+    "Eurasian": ("#eae5df", "#211a14"), "Cactus": ("#6b5640", "#2c2a1e"), "Dusk": ("#efd3c2", "#15110e"),
+    "Fairy": ("#e0e4ef", "#101621"), "Dark-Side": ("#e1e1e1", "#1c1c1c"),
+}
+
+
+def near(a, b, by=4):
+    return bool(a and b) and all(abs(int(a[i:i + 2], 16) - int(b[i:i + 2], 16)) <= by for i in (1, 3, 5))
+
+
+def buttons_contrast(part):
+    """How far the window buttons stand out from the window behind them, in brightness."""
+    b = window_bounds(part)
+    from PIL import ImageGrab
+    right, top = max(b["left"], 0) + b["width"], max(b["top"], 0)
+    grey = ImageGrab.grab().crop((right - 175, top + 6, right - 12, top + 30)).convert("L")
+    low, high = grey.getextrema()
+    return high - low
+
+
 def case_themes():
     """A theme follows light and dark by itself, in setup's list, Settings' list and on screen."""
     windows_dark(False)
@@ -624,7 +650,9 @@ def case_themes():
     activate("example.com"); time.sleep(1)
     before = frame_colour("example.com")
     shot("2-window-light")
-    set_pref(SCHEME, 2); time.sleep(2.5)
+    activate("chrome://settings")
+    chose = js("chrome://settings", MODE + "('2')"); time.sleep(2.5)
+    say(chose is True, "Settings has the Light, Dark and Auto buttons", chose)
     p = get_prefs(BG, "wren.theme.contrast")
     say(p.get(BG) == "#2a211a", "choosing Dark in Wren puts the dark version in use", p)
     activate("example.com"); time.sleep(1)
@@ -632,7 +660,7 @@ def case_themes():
     if WIN:
         say(light(before) and not light(after), "the window itself went from light to dark", f"{before} to {after}")
     shot("3-window-dark")
-    set_pref(SCHEME, 0); time.sleep(2.5)
+    js("chrome://settings", MODE + "('0')"); time.sleep(2.5)
     say(get_prefs(BG).get(BG) == "#faf6f0", "back on Auto with a light computer, it is light again", get_prefs(BG))
     if WIN:
         windows_dark(True)
@@ -644,12 +672,36 @@ def case_themes():
         say(get_prefs(BG).get(BG) == "#faf6f0", "and back again in the morning", get_prefs(BG))
     # A colour changed by hand is the user's own: it must never be swapped.
     set_pref(BG, "#ffe0e0"); time.sleep(1)
-    set_pref(SCHEME, 2); time.sleep(2.5)
+    js("chrome://settings", MODE + "('2')"); time.sleep(2.5)
     say(get_prefs(BG).get(BG) == "#ffe0e0", "a colour changed by hand is left alone", get_prefs(BG))
-    set_pref(SCHEME, 0); time.sleep(1.5)
+    js("chrome://settings", MODE + "('0')"); time.sleep(1.5)
     js("chrome://settings", PICK + "('Fairy')"); time.sleep(2)
     activate("chrome://settings"); shot("5-settings-fairy")
-    activate("example.com"); shot("6-window-fairy")
+
+
+def case_looks():
+    """The window wears each theme as its preview shows it, in light and in dark."""
+    prefs({**BASE, "helium.browser.layout": 2})
+    for dark in (False, True):
+        windows_dark(dark)
+        if not dark:
+            start("https://example.com"); time.sleep(6)
+            open_tab("chrome://settings/appearance", 6)
+        for name, looks in LOOKS.items():
+            js("chrome://settings", PICK + f"('{name}')"); time.sleep(1.2)
+            activate("example.com"); time.sleep(0.8)
+            seen = frame_colour("example.com")
+            mode = "dark" if dark else "light"
+            say(near(seen, looks[dark]), f"{name}, {mode}: the window is the colour its preview shows", f"{seen}, wanted {looks[dark]}")
+            stands = buttons_contrast("example.com")
+            say(stands > 90, f"{name}, {mode}: the window buttons can be seen", stands)
+            shot(f"{name.lower()}-{mode}")
+            activate("chrome://settings")
+    # Tabs along the top wear it too.
+    set_pref("helium.browser.layout", 0); time.sleep(1.5)
+    js("chrome://settings", PICK + "('Dusk')"); time.sleep(1)
+    activate("example.com"); shot("dusk-top-dark")
+    windows_dark(False); shot("dusk-top-light")
 
 
 def type_text(text):
