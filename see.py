@@ -48,7 +48,8 @@ def start(*urls):
     if MAC:
         args += ["--use-mock-keychain", f"--wren-snapshot-dir={SNAPS}"]
         os.makedirs(SNAPS, exist_ok=True)
-    proc = subprocess.Popen(args + list(urls or ["about:blank"]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # start(None) opens Wren with no address, as a person does.
+    proc = subprocess.Popen(args + ([] if urls == (None,) else list(urls or ["about:blank"])), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(60):
         try:
             targets(); return proc
@@ -495,6 +496,277 @@ def case_smoothsaver():
 def case_smoothplain():
     typical = smooth(0)
     say(typical is not None and typical < 25, "with Energy Saver off, the sidebar slides at the screen's full rate", f"{typical} ms between frames")
+
+
+def button(text):
+    """The button in setup whose first line is `text`."""
+    return f"[...document.querySelectorAll('button')].find(b => b.offsetParent && (b.innerText.trim() || b.ariaLabel || '').split('\\n')[0] === {json.dumps(text)})"
+
+
+def heading():
+    return js("chrome://setup", "document.querySelector('h1, h2')?.innerText")
+
+
+def press(text, wait=1.2):
+    there = js("chrome://setup", f"!!({button(text)})")
+    ok = there is True and click_in_page("chrome://setup", button(text))
+    time.sleep(wait)
+    if not ok:
+        say(False, f"setup has a button called {text}", js("chrome://setup", "[...document.querySelectorAll('button')].filter(b => b.offsetParent).map(b => b.innerText.trim())"))
+    return ok
+
+
+def get_prefs(*names):
+    if not find("chrome://settings"):
+        open_tab("chrome://settings/appearance")
+    return js("chrome://settings", f"(async () => {{ const o = {{}}; for (const n of {json.dumps(names)}) o[n] = (await chrome.settingsPrivate.getPref(n)).value; return o; }})()") or {}
+
+
+def windows_dark(dark):
+    """Switches Windows itself (apps and system) to dark or light, as its Settings app does."""
+    if not WIN:
+        return
+    for name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+        subprocess.run(["reg", "add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", name, "/t", "REG_DWORD", "/d", "0" if dark else "1", "/f"], stdout=subprocess.DEVNULL, check=False)
+    done = ctypes.c_ulong(0)
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, ctypes.c_wchar_p("ImmersiveColorSet"), 2, 3000, ctypes.byref(done))
+    time.sleep(4)
+
+
+def frame_colour(part):
+    """The colour of the window itself, low in the sidebar where nothing is drawn."""
+    b = window_bounds(part)
+    if not (WIN and b):
+        return None
+    from PIL import ImageGrab
+    x, y = max(b["left"], 0) + 60, max(b["top"], 0) + b["height"] - 150
+    return "#%02x%02x%02x" % ImageGrab.grab().getpixel((x, y))[:3]
+
+
+def light(colour):
+    return colour and sum(int(colour[i:i + 2], 16) for i in (1, 3, 5)) / 3 > 128
+
+
+BG, ACCENT, VERSIONS = "wren.theme.background", "wren.theme.accent", "wren.theme.versions"
+SCHEME = "browser.theme.color_scheme2"
+
+
+def case_setup():
+    """A brand-new Wren: setup from the first screen to browsing, then opened again."""
+    windows_dark(False)
+    prefs({})
+    start(None)
+    time.sleep(9)
+    say(find("chrome://setup") is not None, "a new Wren opens setup by itself", pages())
+    if not find("chrome://setup"):
+        open_tab("chrome://setup", 8)
+    shot("1-welcome")
+    press("Get started")
+    say(heading() == "Bring your things", "step 2 is Bring your things", heading())
+    shot("2-bring")
+    press("I'm starting fresh", 0.6)
+    press("Continue")
+    say(heading() == "Make it yours", "step 3 is Make it yours", heading())
+    time.sleep(1.5)
+    shot("3-yours-first-theme")
+    press("Dusk", 1.5)
+    shot("3-yours-dusk")
+    press("Continue")
+    say(heading() == "Bring your favourites", "step 4 is Bring your favourites", heading())
+    press("GitHub", 0.4)
+    press("YouTube", 0.4)
+    shot("4-favourites")
+    press("Continue")
+    say(heading() == "Choose your search", "step 5 is Choose your search", heading())
+    press("Startpage", 0.6)
+    shot("5-search")
+    press("Continue")
+    say(heading() == "You're ready", "step 6 is You're ready", heading())
+    press("Not now", 0.4)
+    shot("6-ready")
+    press("Start browsing", 7)
+    after = pages()
+    say(not any("chrome://setup" in u for u in after), "Start browsing leaves setup", after)
+    say(any("github.com" in u for u in after) and any("youtube.com" in u for u in after), "the two favourites are pinned", after)
+    shot("7-browsing")
+    p = get_prefs("wren.theme.enabled", BG, ACCENT, VERSIONS)
+    say(p.get("wren.theme.enabled") is True and p.get(BG) == "#fbf1ea" and "#201a15" in str(p.get(VERSIONS)), "Dusk is in use, with its light and dark versions saved", p)
+    open_tab("chrome://setup/?step=5", 4)
+    say("Startpage" in str(js("chrome://setup", "[...document.querySelectorAll('[aria-checked=true]')].map(b => b.innerText.trim())")), "Startpage is the search engine", js("chrome://setup", "[...document.querySelectorAll('[aria-checked=true]')].map(b => b.innerText.trim())"))
+    close_tab("chrome://setup")
+    set_pref(BG, "#fbf1ea")
+    open_tab("chrome://setup/?step=3", 4)
+    shown = js("chrome://setup", "[...document.querySelectorAll('[aria-checked=true]')].map(b => b.innerText.trim())")
+    say("Dusk" in str(shown), "opened again, setup shows the theme in use", shown)
+    shot("8-opened-again")
+
+
+PICK = """(name => { const walk = (n, out) => { if (n.shadowRoot) walk(n.shadowRoot, out); for (const c of n.children || []) walk(c, out);
+  if (n.dataset && n.dataset.theme) out.push(n); return out; }; const all = walk(document.body, []);
+  if (!name) return all.map(b => [b.dataset.theme, b.getAttribute('aria-pressed')]);
+  const b = all.find(b => b.dataset.theme === name); if (!b) return null; b.scrollIntoView({block: 'center'}); b.click(); return true; })"""
+
+
+def case_themes():
+    """A theme follows light and dark by itself, in setup's list, Settings' list and on screen."""
+    windows_dark(False)
+    prefs({**BASE, "helium.browser.layout": 2})
+    start("https://example.com")
+    time.sleep(6)
+    open_tab("chrome://settings/appearance", 6)
+    names = js("chrome://settings", PICK + "('')")
+    say([n for n, _ in names or []] == ["Eurasian", "Cactus", "Dusk", "Fairy", "Dark-Side"], "Settings offers the same five themes as setup", names)
+    js("chrome://settings", PICK + "('Eurasian')"); time.sleep(2)
+    p = get_prefs(BG, "wren.theme.enabled")
+    say(p.get(BG) == "#faf6f0", "picking Eurasian in Settings uses its light version", p)
+    say(dict(js("chrome://settings", PICK + "('')") or []).get("Eurasian") == "true", "Settings shows Eurasian as picked", js("chrome://settings", PICK + "('')"))
+    shot("1-settings-light")
+    activate("example.com"); time.sleep(1)
+    before = frame_colour("example.com")
+    shot("2-window-light")
+    set_pref(SCHEME, 2); time.sleep(2.5)
+    p = get_prefs(BG, "wren.theme.contrast")
+    say(p.get(BG) == "#2a211a", "choosing Dark in Wren puts the dark version in use", p)
+    activate("example.com"); time.sleep(1)
+    after = frame_colour("example.com")
+    if WIN:
+        say(light(before) and not light(after), "the window itself went from light to dark", f"{before} to {after}")
+    shot("3-window-dark")
+    set_pref(SCHEME, 0); time.sleep(2.5)
+    say(get_prefs(BG).get(BG) == "#faf6f0", "back on Auto with a light computer, it is light again", get_prefs(BG))
+    if WIN:
+        windows_dark(True)
+        say(get_prefs(BG).get(BG) == "#2a211a", "when Windows itself goes dark, so does the theme", get_prefs(BG))
+        activate("example.com"); time.sleep(1)
+        shot("4-windows-dark")
+        say(not light(frame_colour("example.com")), "and the window with it", frame_colour("example.com"))
+        windows_dark(False)
+        say(get_prefs(BG).get(BG) == "#faf6f0", "and back again in the morning", get_prefs(BG))
+    # A colour changed by hand is the user's own: it must never be swapped.
+    set_pref(BG, "#ffe0e0"); time.sleep(1)
+    set_pref(SCHEME, 2); time.sleep(2.5)
+    say(get_prefs(BG).get(BG) == "#ffe0e0", "a colour changed by hand is left alone", get_prefs(BG))
+    set_pref(SCHEME, 0); time.sleep(1.5)
+    js("chrome://settings", PICK + "('Fairy')"); time.sleep(2)
+    activate("chrome://settings"); shot("5-settings-fairy")
+    activate("example.com"); shot("6-window-fairy")
+
+
+def type_text(text):
+    """Types on the real keyboard (Windows only)."""
+    u = ctypes.windll.user32
+    for ch in text:
+        code = u.VkKeyScanW(ord(ch)); vk, shift = code & 0xFF, code >> 8 & 1
+        if shift:
+            u.keybd_event(0x10, 0, 0, 0)
+        u.keybd_event(vk, 0, 0, 0); time.sleep(0.02); u.keybd_event(vk, 0, 2, 0)
+        if shift:
+            u.keybd_event(0x10, 0, 2, 0)
+        time.sleep(0.05)
+
+
+def shown(part):
+    """Whether the tab with this address is the one in front."""
+    return js(part, "document.visibilityState") == "visible"
+
+
+def place_of(name):
+    """The middle of the button with this name on the screen, through Windows' own accessibility."""
+    script = f"""
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$a = [System.Windows.Automation.AutomationElement]
+$w = [System.Windows.Automation.TreeScope]
+$c = New-Object System.Windows.Automation.PropertyCondition($a::ClassNameProperty, 'Chrome_WidgetWin_1')
+foreach ($win in $a::RootElement.FindAll($w::Children, $c)) {{
+  $n = New-Object System.Windows.Automation.PropertyCondition($a::NameProperty, '{name}')
+  foreach ($e in $win.FindAll($w::Descendants, $n)) {{
+    $r = $e.Current.BoundingRectangle
+    if ($r.Width -gt 0) {{ "$([int]($r.X + $r.Width / 2)),$([int]($r.Y + $r.Height / 2))" }}
+  }}
+}}"""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=60)
+    spots = [tuple(int(n) for n in line.split(",")) for line in out.stdout.split() if "," in line]
+    return spots[0] if spots else None
+
+
+def case_quickbar():
+    """New tab opens a search bar over the page, once it is turned on."""
+    QB, T, ENTER, ESC, DOWN = "wren.new_tab.quick_bar", 0x54, 0x0D, 0x1B, 0x28
+    prefs({**BASE, "helium.browser.layout": 2})
+    start("https://example.com")
+    time.sleep(7)
+    # As it comes: a new tab is the new tab page.
+    open_tab("chrome://settings/appearance", 5)
+    say(get_prefs(QB).get(QB) is False, "a new profile keeps the new tab page", get_prefs(QB))
+    say(set_pref(QB, True) is True, "Settings can turn the quick bar on")
+    shot("1-settings-switch")
+    open_tab("chrome://bookmarks", 3)
+    for title, url in (("Wikipedia", "https://www.wikipedia.org/"), ("GitHub", "https://github.com/"), ("BBC News", "https://www.bbc.com/news")):
+        js("chrome://bookmarks", f"chrome.bookmarks.create({{parentId: '1', title: {json.dumps(title)}, url: {json.dumps(url)}}})")
+    close_tab("chrome://bookmarks"); close_tab("chrome://settings")
+    activate("example.com")
+    if not WIN:
+        shot("2-no-keyboard-here"); return
+    move_mouse(1250, 760)
+    click_in_page("example.com", "document.querySelector('h1')")
+
+    key(T, ctrl=True)
+    shot("2-open")
+    say(len(pages()) == 1, "Ctrl+T opened no tab: the page is still there", pages())
+    key(T, ctrl=True)
+    say(len(pages()) == 1, "Ctrl+T again puts it away", pages())
+    shot("3-closed-again")
+
+    key(T, ctrl=True); type_text("example.org"); shot("4-typed-address"); key(ENTER); time.sleep(3)
+    say(any("example.org" in u for u in pages()) and any("example.com" in u for u in pages()) and shown("example.org"),
+        "an address opened in a new tab, in front", pages())
+
+    n = len(pages())
+    key(T, ctrl=True); type_text("example.com"); time.sleep(1); shot("5-already-open"); key(ENTER); time.sleep(2)
+    say(len(pages()) == n and shown("example.com"), "a page that is open already: it went to that tab", pages())
+
+    key(T, ctrl=True); type_text("wren"); key(ESC); time.sleep(1)
+    say(len(pages()) == n, "Esc leaves everything as it was", pages())
+
+    key(T, ctrl=True); type_text("small birds"); time.sleep(1.5); shot("6-search"); key(ENTER); time.sleep(4)
+    say(len(pages()) == n + 1 and any("birds" in u for u in pages()), "words are searched for in a new tab", pages())
+
+    key(T, ctrl=True); type_text("d small owls"); time.sleep(1.5); shot("7-nickname"); key(ENTER); time.sleep(4)
+    say(any("duckduckgo" in u and "owls" in u for u in pages()), "\"d small owls\" searched DuckDuckGo", pages())
+
+    # Typed and entered at once, with no wait for the list.
+    key(T, ctrl=True); type_text("example.net")
+    ctypes.windll.user32.keybd_event(ENTER, 0, 0, 0); ctypes.windll.user32.keybd_event(ENTER, 0, 2, 0); time.sleep(4)
+    say(any("example.net" in u for u in pages()), "typing fast and pressing Enter goes to what was typed", pages())
+
+    key(T, ctrl=True); key(DOWN); shot("8-second-line"); key(ENTER); time.sleep(4)
+    say(any("wikipedia" in u for u in pages()), "Down and Enter opened the first bookmark", pages())
+
+    key(T, ctrl=True); key(ENTER); time.sleep(3)
+    say(find("chrome://newtab") is not None, "Enter on its own opens the new tab page", pages())
+    n = len(pages())
+    key(T, ctrl=True); shot("9-over-new-tab-page"); type_text("example.com/again"); key(ENTER); time.sleep(3)
+    say(len(pages()) == n and any("example.com/again" in u for u in pages()), "from the new tab page it opens right there", pages())
+
+    # The + button, with a real click.
+    spot = place_of("New Tab") or place_of("New tab")
+    print("the + button is at", spot, flush=True)
+    if spot:
+        n = len(pages())
+        click_screen(*spot); move_mouse(1250, 760); shot("10-plus-button")
+        say(len(pages()) == n, "the + button opens the quick bar too", pages())
+        click_screen(*spot); time.sleep(1); shot("11-plus-again")
+        say(len(pages()) == n, "and + again puts it away", pages())
+        click_screen(*spot); time.sleep(1); click_screen(900, 650); move_mouse(1250, 760)
+        shot("12-clicked-away")
+        key(T, ctrl=True); key(ESC)
+
+    set_pref("browser.theme.color_scheme2", 2); time.sleep(1)
+    activate("example.org"); key(T, ctrl=True); type_text("exam"); time.sleep(1); shot("13-dark"); key(ESC)
+    # Off again: back to the new tab page.
+    set_pref(QB, False); activate("example.org"); n = len(pages())
+    key(T, ctrl=True); time.sleep(2)
+    say(len(pages()) == n + 1, "turned off, Ctrl+T opens the new tab page", pages())
 
 
 cases = {k[5:]: v for k, v in globals().items() if k.startswith("case_")}

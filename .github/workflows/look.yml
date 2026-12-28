@@ -6,9 +6,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: ["52178955416"]
-        name: [final]
-        case: [smoothsaver, smoothplain, sidebar, lasttab, lasttabtop, newtab, peek, settings, menu]
+        build: ["52224877895"]
+        name: [setup]
+        case: [setup, themes, newtab, settings, sidebar, lasttab, lasttabtop, peek, menu, smoothsaver, smoothplain]
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
@@ -28,7 +28,7 @@ jobs:
   # Turned on once the Mac build has finished (set its run number below).
   mac:
     if: ${{ false }}
-    strategy: { fail-fast: false, matrix: { case: [lights, sidebar, lasttab, lasttabtop, newtab, peek, settings] } }
+    strategy: { fail-fast: false, matrix: { case: [setup, themes, lights, sidebar, lasttab, lasttabtop, newtab, peek, settings] } }
     runs-on: macos-26
     timeout-minutes: 20
     defaults: { run: { shell: bash } }
