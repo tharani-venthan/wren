@@ -231,6 +231,7 @@ internal class WebViewPage(
     internal var sawInsecureContent = false
     private val blockedCount = AtomicInteger()
     private val blockedFlushPending = AtomicBoolean()
+    private val blockedBoxes = BlockedBoxes()
     private val reachedSchemes = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     override val isLive: Boolean get() = webView != null
@@ -1365,6 +1366,7 @@ internal class WebViewPage(
         sawInsecureContent = false
         reachedSchemes.clear()
         blockedCount.set(0)
+        blockedBoxes.clear()
         scheduleBlockedFlush()
     }
 
@@ -1380,8 +1382,9 @@ internal class WebViewPage(
     internal fun signInIsSecure(host: String): Boolean =
         BrowserUrl.isSecure(filterPageUrl) && reachedSchemes[host.lowercase()] == REACHED_SECURELY
 
-    internal fun countBlocked() {
+    internal fun countBlocked(url: String, accept: String?) {
         blockedCount.incrementAndGet()
+        blockedBoxes.note(url, accept)
         scheduleBlockedFlush()
     }
 
@@ -1391,6 +1394,7 @@ internal class WebViewPage(
             blockedFlushPending.set(false)
             val count = blockedCount.get()
             if (count != mutableState.value.blockedRequests) update { it.copy(blockedRequests = count) }
+            blockedBoxes.takeScript()?.let { script -> webView?.evaluateJavascript(script, null) }
         }, BLOCKED_FLUSH_MILLIS)
     }
 

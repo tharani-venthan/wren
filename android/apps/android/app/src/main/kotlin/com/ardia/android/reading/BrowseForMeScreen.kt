@@ -2,8 +2,6 @@ package com.ardia.android.reading
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,11 +10,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -35,16 +31,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ardia.android.theme.MaterialType
 import com.ardia.android.ui.Bar
 import com.ardia.android.ui.BarIconButton
-import com.ardia.android.ui.Monogram
-import com.ardia.android.ui.Symbol
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
-import com.ardia.research.ResearchAnswer
 
 @Composable
 fun BrowseForMeScreen(session: BrowseForMe, reading: Reading) {
@@ -60,10 +52,13 @@ fun BrowseForMeScreen(session: BrowseForMe, reading: Reading) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
             Row(Modifier.fillMaxWidth().height(Bar.topAppBar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 BarIconButton(ArdiaSymbols.xmark, "Close Browse for Me", reading::closeResearch, tint = scheme.onSurface)
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Symbol(ArdiaSymbols.sparkles, size = 20.dp, tint = scheme.primary)
-                    Text(if (session.isPrivate) "Browse for Me · Incognito" else "Browse for Me", style = MaterialType.titleMedium, color = scheme.onSurface, maxLines = 1)
-                }
+                Text(
+                    if (session.isPrivate) "Browse for Me · Incognito" else "Browse for Me",
+                    modifier = Modifier.weight(1f),
+                    style = NoteType.small,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
                 if (session.isFinished && session.answer.isNotBlank()) {
                     BarIconButton(ArdiaSymbols.docOnDoc, "Copy Answer", { copyText(context, "Answer", session.shareText()) })
                     BarIconButton(ArdiaSymbols.squareAndArrowUp, "Share Answer", { shareText(context, session.shareText(), session.query) })
@@ -77,16 +72,15 @@ fun BrowseForMeScreen(session: BrowseForMe, reading: Reading) {
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 24.dp + barRoom),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                Text(session.query, modifier = Modifier.semantics { heading() }, style = MaterialType.headlineSmall, color = scheme.onSurface)
-                if (session.sources.isNotEmpty() || session.links.isNotEmpty()) Sources(session, reading)
+                Text(session.query, modifier = Modifier.padding(top = 4.dp).semantics { heading() }, style = NoteType.question, color = scheme.onSurface)
                 Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (phase) {
-                        BrowseForMe.Phase.Searching -> Working("Searching the web…")
-                        is BrowseForMe.Phase.Reading -> Working(if (phase.total == 0) "Reading pages…" else "Reading pages · ${phase.done} of ${phase.total}")
+                        BrowseForMe.Phase.Searching -> Working("🔎  Searching the web…")
+                        is BrowseForMe.Phase.Reading -> Working(if (phase.total == 0) "📖  Reading pages…" else "📖  Reading pages · ${phase.done} of ${phase.total}")
                         BrowseForMe.Phase.Writing -> {
-                            if (session.answer.isBlank()) Working(if (session.usesCloud) "Writing with ChatGPT…" else "Writing on this phone…") else Answer(session, reading)
+                            if (session.answer.isBlank()) Working(if (session.usesCloud) "✍️  Writing with ChatGPT…" else "✍️  Writing on this phone…") else Answer(session, reading)
                             TextButton(onClick = session::stopEarly) { Text("Stop") }
                         }
                         BrowseForMe.Phase.Done -> Answer(session, reading)
@@ -102,6 +96,8 @@ fun BrowseForMeScreen(session: BrowseForMe, reading: Reading) {
                         }
                     }
                 }
+                if (session.sources.isNotEmpty() || session.links.isNotEmpty()) Sources(session, reading)
+                if (session.isFinished) Credits(session)
                 if (session.canUseChatGPTOnPrivate) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = session::useChatGPTOnPrivate) { Text("Use ChatGPT") }
@@ -140,52 +136,47 @@ private fun ConnectChatGPTButton(session: BrowseForMe, reading: Reading) {
 
 @Composable
 private fun Answer(session: BrowseForMe, reading: Reading) {
+    AnswerNote(session.answer, onCite = { number -> session.source(number)?.let { reading.openCited(session, it.url) } })
+    // Without a writer the note is only copied lines, so say what would make it a real answer.
+    if (session.isFinished && session.writer == BrowseForMe.Writer.Excerpts && !session.isPrivate) ConnectChatGPTCard(session, reading)
+}
+
+@Composable
+private fun ConnectChatGPTCard(session: BrowseForMe, reading: Reading) {
+    val account = reading.chatGPT ?: return
+    val state by account.state.collectAsState()
+    if (state.isConnected) return
     val scheme = MaterialTheme.colorScheme
-    AnswerBlocks(session.answer, onCite = { number -> session.source(number)?.let { reading.openCited(session, it.url) } })
-    if (session.isFinished) {
-        val by = when (session.writer) {
-            BrowseForMe.Writer.ChatGPT -> "Written by ChatGPT on your plan from these pages."
-            BrowseForMe.Writer.OnDevice -> "Written on this phone by ${reading.model.name}. Check the pages for anything important."
-            BrowseForMe.Writer.Excerpts -> "Quoted from these pages, nothing rewritten."
-            null -> null
-        }
-        val stopped = if (session.stoppedEarly) "You stopped this answer early." else null
-        listOfNotNull(session.note, by, stopped).distinct().forEach { Text(it, style = MaterialType.bodySmall, color = scheme.onSurfaceVariant) }
+    Column(
+        Modifier.fillMaxWidth().padding(top = 12.dp).clip(Corners.panel).background(scheme.surfaceContainer).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("✨  Get a written answer", style = NoteType.title, color = scheme.onSurface)
+        Text("This phone has no AI of its own, so these are lines from the pages. Connect ChatGPT and it writes the note for you.", style = NoteType.small, color = scheme.onSurfaceVariant)
+        ConnectChatGPTButton(session, reading)
     }
+}
+
+/** One quiet line at the end that says who wrote the note. */
+@Composable
+private fun Credits(session: BrowseForMe) {
+    val by = when (session.writer) {
+        BrowseForMe.Writer.ChatGPT -> "Written by ChatGPT on your plan, from the pages above."
+        BrowseForMe.Writer.OnDevice -> "Written on this phone, from the pages above. Check them for anything important."
+        BrowseForMe.Writer.Excerpts, null -> null
+    }
+    val stopped = if (session.stoppedEarly) "You stopped this note early." else null
+    val lines = listOfNotNull(session.note, by, stopped).distinct()
+    if (lines.isEmpty()) return
+    Text(lines.joinToString(" "), style = NoteType.small, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
 private fun Sources(session: BrowseForMe, reading: Reading) {
-    val scheme = MaterialTheme.colorScheme
-    val cited = ResearchAnswer.citations(session.answer).toSet()
-    val chips = if (session.sources.isNotEmpty()) {
-        session.sources.map { Triple<Int?, String, String>(it.id, it.url, it.siteName.ifBlank { it.title }) }
+    val sources = if (session.sources.isNotEmpty()) {
+        session.sources.map { NoteSource(it.id, it.url, it.siteName.ifBlank { it.title }, it.title) }
     } else {
-        session.links.map { Triple<Int?, String, String>(null, it.url, it.host) }
+        session.links.map { NoteSource(null, it.url, it.host, it.title) }
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((number, url, site) in chips) {
-            val highlighted = number != null && number in cited
-            Row(
-                Modifier
-                    .clip(Corners.field)
-                    .background(if (highlighted) scheme.secondaryContainer else scheme.surfaceContainerHigh)
-                    .clickable(enabled = number != null) { reading.openCited(session, url) }
-                    .heightIn(min = 36.dp)
-                    .widthIn(max = 220.dp)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Monogram(url, 18.dp)
-                Text(
-                    if (number != null) "$number  $site" else site,
-                    style = MaterialType.labelLarge,
-                    color = if (highlighted) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
+    NoteSources(sources) { reading.openCited(session, it) }
 }

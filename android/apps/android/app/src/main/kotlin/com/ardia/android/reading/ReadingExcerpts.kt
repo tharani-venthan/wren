@@ -52,9 +52,9 @@ object PageExcerpts {
 }
 
 object ResearchExcerpts {
-    const val LINE_LIMIT = 5
+    const val LINE_LIMIT = 4
     const val SHORTEST_LINE = 40
-    const val LONGEST_LINE = 320
+    const val LONGEST_LINE = 200
 
     fun answer(query: String, sources: List<ResearchSource>): String {
         val terms = ResearchDigest.terms(query)
@@ -64,7 +64,7 @@ object ResearchExcerpts {
             if (lines.size >= LINE_LIMIT) break
             val sentence = bestSentence(source.paragraphs, terms) ?: continue
             if (!seen.add(sentence.lowercase(Locale.ROOT).take(60))) continue
-            lines += "- $sentence [${source.id}]"
+            lines += "## \uD83D\uDD16 ${source.siteName.ifBlank { source.title }.take(40)}\n- $sentence [${source.id}]"
         }
         return lines.joinToString("\n")
     }

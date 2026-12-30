@@ -19,7 +19,7 @@ object ResearchAnswer {
     private val citationPattern = Regex("\\[(\\d{1,2}(?:\\s*,\\s*\\d{1,2})*)\\]")
     private val spacedCitationPattern = Regex("\\s*\\[\\d{1,2}(?:\\s*,\\s*\\d{1,2})*\\]")
 
-    fun blocks(answer: String): List<Block> = answer.lines().mapNotNull { raw ->
+    fun blocks(answer: String, keepsBold: Boolean = false): List<Block> = answer.lines().mapNotNull { raw ->
         val line = raw.trim()
         if (line.isEmpty()) return@mapNotNull null
         stripping(line, headingPrefixes)?.let { heading ->
@@ -29,11 +29,12 @@ object ResearchAnswer {
         stripping(line, bulletPrefixes)?.let { first ->
             var bullet = first
             while (true) bullet = stripping(bullet, bulletPrefixes) ?: break
-            val text = unbolded(bullet)
+            val text = if (keepsBold) bullet else unbolded(bullet)
             return@mapNotNull if (text.isEmpty()) null else Block.Bullet(text)
         }
-        val text = unbolded(line)
-        if (text.endsWith(":") && text.length < 60 && !text.contains(". ")) Block.Heading(text.dropLast(1)) else Block.Paragraph(text)
+        val text = if (keepsBold) line else unbolded(line)
+        val title = unbolded(line)
+        if (title.endsWith(":") && title.length < 60 && !title.contains(". ")) Block.Heading(title.dropLast(1)) else Block.Paragraph(text)
     }
 
     fun citations(text: String): List<Int> {
