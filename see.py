@@ -1268,7 +1268,8 @@ def case_quickbar():
 
 AD_PAGE = """<!doctype html><title>Ad page</title><body style="margin:0;font:16px sans-serif">
 <p id="above">Above the ad</p>
-<ins id="box" class="adsbygoogle" style="display:block;width:728px;height:250px;background:#fc6"></ins>
+<ins id="box" class="adsbygoogle" data-ad-client="ca-pub-1234567890123456" data-ad-slot="1234567890" style="display:block;width:728px;height:250px;background:#fc6"></ins>
+<div id="div-gpt-ad-1234567890-0" class="gpt" style="width:300px;height:250px;background:#9d9"></div>
 <iframe id="frame" src="https://googleads.g.doubleclick.net/pagead/ads" width="728" height="90" style="background:#6cf"></iframe>
 <p id="below">Below the ad</p>
 <script>window.loaded = []; for (const u of ['https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js']) {
@@ -1290,10 +1291,10 @@ def case_ads():
     time.sleep(30)
     open_tab(f"http://127.0.0.1:{server.server_port}/", 6)
     look = """(() => { const r = id => { const e = document.getElementById(id); return e ? Math.round(e.getBoundingClientRect().height) : 0; };
-      return {box: r('box'), frame: r('frame'), gap: Math.round(document.getElementById('below').getBoundingClientRect().top - document.getElementById('above').getBoundingClientRect().bottom), loaded}; })()"""
+      return {box: r('box'), gpt: r('div-gpt-ad-1234567890-0'), frame: r('frame'), gap: Math.round(document.getElementById('below').getBoundingClientRect().top - document.getElementById('above').getBoundingClientRect().bottom), loaded}; })()"""
     seen = wait_for(lambda: js("127.0.0.1", look) or {}, lambda r: r.get("box") == 0 and len(r.get("loaded", [])) == 2, 20)
     say(len(seen.get("loaded", [])) == 2 and all(x.startswith("stopped") for x in seen["loaded"]), "the ads don't load", seen)
-    say(seen.get("box") == 0, "the ad's box is gone", seen)
+    say(seen.get("box") == 0 and seen.get("gpt") == 0, "the ads' boxes are gone", seen)
     say(seen.get("frame") == 0, "the blocked frame is gone too", seen)
     say(seen.get("gap", 999) < 40, "the text below moved up, with no hole left", seen)
     shot("1-ad-page")
