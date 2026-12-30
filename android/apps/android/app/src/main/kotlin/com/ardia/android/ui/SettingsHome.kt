@@ -68,7 +68,7 @@ private fun homeRows(sync: AndroidSync?, canAskDefault: Boolean) = listOfNotNull
     RootEntry(SettingsPane.PictureInPicture, SettingsBadgeTints.pink, ArdiaSymbols.pipEnter, "PiP video keep playing in the background mini player skip length"),
     RootEntry(SettingsPane.SiteSettings, SettingsBadgeTints.teal, ArdiaSymbols.globe, "content blocking adblock ads trackers cookie banners trusted sites permissions camera microphone location swipe navigate collapse bottom bar"),
     RootEntry(SettingsPane.Experimental, SettingsBadgeTints.purple, ArdiaSymbols.sparkles),
-    RootEntry(SettingsPane.Feedback, SettingsBadgeTints.green, ArdiaSymbols.handWaveFill, "report a problem bug idea contact help support"),
+    if (com.ardia.android.support.WrenAddresses.hasSentry) RootEntry(SettingsPane.Feedback, SettingsBadgeTints.green, ArdiaSymbols.handWaveFill, "report a problem bug idea contact help support") else null,
     if (BuildConfig.DEBUG) RootEntry(SettingsPane.Debug, SettingsBadgeTints.purple, ArdiaSymbols.gearshapeFill) else null,
 )
 
