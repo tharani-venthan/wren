@@ -660,7 +660,7 @@ internal fun ClearDataPane(browser: Browser, syncOffered: Boolean, done: () -> U
     }
 }
 
-private const val ABOUT_CREDITS = "Based on Ardia, copyright 2026 Mantra Patel, changed for Wren. Ardia’s own source files are under the Apache License 2.0; the app as a whole is distributed under the GNU GPL 3.0. It comes with absolutely no warranty."
+private const val ABOUT_CREDITS = "Wren is free software under the GNU GPL 3.0, built on the projects in Open Source Licenses. It comes with absolutely no warranty."
 
 @Composable
 internal fun AboutPane(syncOffered: Boolean, open: (SettingsPane) -> Unit) {
@@ -673,7 +673,12 @@ internal fun AboutPane(syncOffered: Boolean, open: (SettingsPane) -> Unit) {
         }
     }
     UpdateGroup()
-    SettingsGroup(footer = if (syncOffered) "No accounts. Your data stays on your devices and in the sync folder you choose." else "No accounts. Your data stays on this phone.") {
+    val privacy = when {
+        com.ardia.android.devices.Dropbox.isAvailable -> "No Wren account. Your data stays on this phone. If you sync, it goes to your own Dropbox, locked."
+        syncOffered -> "No accounts. Your data stays on your devices and in the sync folder you choose."
+        else -> "No accounts. Your data stays on this phone."
+    }
+    SettingsGroup(footer = privacy) {
         if (com.ardia.android.support.WrenAddresses.hasSentry) item {
             SettingsNavRow(
                 SettingsPane.Feedback.title,
@@ -709,7 +714,7 @@ private val openSourceLibraries = listOf(
 @Composable
 internal fun LicensesPane(browser: Browser) {
     SettingsGroup(footer = "Wren is built with these open source projects. Tap an entry to view its project page.") {
-        item { SettingsNavRow("Ardia", detail = "Copyright 2026 Mantra Patel", value = "Apache-2.0 / GPL-3.0") }
+        item { SettingsNavRow("Ardia", detail = "Copyright 2026 Mantra Patel, changed for Wren", value = "Apache-2.0 / GPL-3.0") }
         openSourceLibraries.forEach { (name, license, url) ->
             item {
                 SettingsNavRow(name, value = license, opensOutside = true) {
