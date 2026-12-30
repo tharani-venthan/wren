@@ -1,5 +1,6 @@
 package com.ardia.android.devices
 
+import com.ardia.android.BuildConfig
 import com.ardia.android.support.WrenAddresses
 import com.ardia.browser.SystemTrust
 import java.io.IOException
@@ -54,21 +55,21 @@ internal class Dropbox(private val token: String) : Cloud {
     }
 
     override suspend fun signOut() {
-        val request = Request.Builder().url("$API/2/auth/token/revoke").header("Authorization", "Bearer ${access()}")
+        val request = Request.Builder().url("$api/2/auth/token/revoke").header("Authorization", "Bearer ${access()}")
         send(request.post(ByteArray(0).toRequestBody(null)).build())
     }
 
     private suspend fun content(method: String, query: JSONObject): Request.Builder =
-        Request.Builder().url(CONTENT + method).header("Authorization", "Bearer ${access()}").header("Dropbox-API-Arg", query.toString())
+        Request.Builder().url(content + method).header("Authorization", "Bearer ${access()}").header("Dropbox-API-Arg", query.toString())
 
     private suspend fun ask(method: String, query: JSONObject): JSONObject {
-        val request = Request.Builder().url(API + method).header("Authorization", "Bearer ${access()}")
+        val request = Request.Builder().url(api + method).header("Authorization", "Bearer ${access()}")
         return json(send(request.post(query.toString().toRequestBody(jsonType)).build()))
     }
 
     private suspend fun access(): String {
         if (access.isNotEmpty() && System.currentTimeMillis() < accessEnds) return access
-        val form = FormBody.Builder().add("grant_type", "refresh_token").add("refresh_token", token).add("client_id", WrenAddresses.DROPBOX_APP_KEY).build()
+        val form = FormBody.Builder().add("grant_type", "refresh_token").add("refresh_token", token).add("client_id", appKey).build()
         val reply = json(send(tokenRequest(form)))
         access = reply.optString("access_token").ifEmpty { throw CloudProblem(CloudResult.Failed) }
         accessEnds = System.currentTimeMillis() + (reply.optLong("expires_in", 0) - 300).coerceAtLeast(60) * 1000
@@ -80,8 +81,8 @@ internal class Dropbox(private val token: String) : Cloud {
         private val verifier = randomText()
         val state = randomText()
 
-        val page: String = "https://www.dropbox.com/oauth2/authorize".toHttpUrl().newBuilder()
-            .addQueryParameter("client_id", WrenAddresses.DROPBOX_APP_KEY)
+        val page: String = "${testServer ?: "https://www.dropbox.com"}/oauth2/authorize".toHttpUrl().newBuilder()
+            .addQueryParameter("client_id", appKey)
             .addQueryParameter("response_type", "code")
             .addQueryParameter("redirect_uri", RETURN_ADDRESS)
             .addQueryParameter("token_access_type", "offline")
@@ -92,7 +93,7 @@ internal class Dropbox(private val token: String) : Cloud {
 
         /** The lasting sign-in, to be kept locked on the phone. */
         suspend fun finish(code: String): String {
-            val form = FormBody.Builder().add("grant_type", "authorization_code").add("code", code).add("client_id", WrenAddresses.DROPBOX_APP_KEY)
+            val form = FormBody.Builder().add("grant_type", "authorization_code").add("code", code).add("client_id", appKey)
                 .add("redirect_uri", RETURN_ADDRESS).add("code_verifier", verifier).build()
             return json(send(tokenRequest(form))).optString("refresh_token").ifEmpty { throw CloudProblem(CloudResult.Failed) }
         }
@@ -102,13 +103,18 @@ internal class Dropbox(private val token: String) : Cloud {
         const val RETURN_PORT = 47613
         const val RETURN_PATH = "/wren"
         private const val RETURN_ADDRESS = "http://localhost:$RETURN_PORT$RETURN_PATH"
-        private const val API = "https://api.dropboxapi.com"
-        private const val CONTENT = "https://content.dropboxapi.com"
         private const val MOST_FILES = 5000
         private const val LARGEST_FILE = 32L * 1024 * 1024
         private val jsonType = "application/json".toMediaType()
 
-        val isAvailable: Boolean get() = WrenAddresses.DROPBOX_APP_KEY.isNotEmpty()
+        /** A pretend Dropbox, in test copies of the app only: `adb shell setprop debug.wren.sync http://10.0.2.2:9700`. */
+        private val testServer: String? =
+            if (BuildConfig.DEBUG) runCatching { Runtime.getRuntime().exec(arrayOf("getprop", "debug.wren.sync")).inputStream.bufferedReader().readText().trim().ifEmpty { null } }.getOrNull() else null
+        private val api = testServer ?: "https://api.dropboxapi.com"
+        private val content = testServer ?: "https://content.dropboxapi.com"
+        private val appKey = if (testServer != null) "test" else WrenAddresses.DROPBOX_APP_KEY
+
+        val isAvailable: Boolean get() = appKey.isNotEmpty()
 
         private val client: OkHttpClient by lazy {
             SystemTrust.client().followRedirects(false).followSslRedirects(false).cookieJar(CookieJar.NO_COOKIES).cache(null)
@@ -119,7 +125,7 @@ internal class Dropbox(private val token: String) : Cloud {
 
         private fun randomText(): String = text(ByteArray(32).also(SecureRandom()::nextBytes))
 
-        private fun tokenRequest(form: RequestBody): Request = Request.Builder().url("$API/oauth2/token").post(form).build()
+        private fun tokenRequest(form: RequestBody): Request = Request.Builder().url("$api/oauth2/token").post(form).build()
 
         private fun json(body: ByteArray): JSONObject = runCatching { JSONObject(body.toString(Charsets.UTF_8)) }.getOrElse { throw CloudProblem(CloudResult.Failed) }
 

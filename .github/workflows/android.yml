@@ -19,6 +19,61 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  apk:
+    name: Build a test copy of the app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            android/apps/android/**/*.gradle.kts
+            android/apps/android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Install the Android SDK parts
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install 'platforms;android-37.0' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;29.0.14206865' > /dev/null
+          df -h /
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android
+          shared-key: android-arm64
+
+      - name: Build the Rust core
+        run: scripts/mobile/build-android-core.sh --abi arm64-v8a --ndk "$ANDROID_HOME/ndk/29.0.14206865"
+
+      - name: Build the app
+        working-directory: android/apps/android
+        run: >
+          ./gradlew :app:assembleDebug --stacktrace
+          -Pardia.core.abis=arm64-v8a
+          -PwrenVersionName="$WREN_VERSION"
+          -PwrenVersionCode="$GITHUB_RUN_NUMBER"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Wren-test-copy
+          path: android/apps/android/app/build/outputs/apk/debug/*.apk
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
   tests:
     name: Unit tests
     runs-on: ubuntu-24.04

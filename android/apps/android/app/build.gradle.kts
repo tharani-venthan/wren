@@ -384,7 +384,8 @@ android {
         }
     }
     signingConfigs {
-        // A throwaway key with the public debug passwords, so test builds install over each other. Replace it before a public release.
+        // A throwaway key with the public debug passwords, so test builds install over each other. What people download is
+        // signed again with Wren's own key, which is kept off GitHub: see release/draft.sh.
         create("wrenTest") {
             storeFile = rootDir.resolve("wren-test.keystore")
             storePassword = "android"
