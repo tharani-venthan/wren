@@ -174,6 +174,7 @@ val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
             "research/ResearchSearch.kt",
             "research/ResearchDigest.kt",
             "research/ResearchAnswer.kt",
+            "research/ResearchNote.kt",
             "research/PageSummaryDigest.kt",
             "phone/HostTrips.kt",
             "phone/OnDeviceWriter.kt",
