@@ -66,10 +66,17 @@ jobs:
           -PwrenVersionName="$WREN_VERSION"
           -PwrenVersionCode="$GITHUB_RUN_NUMBER"
 
+      - name: Build it again as a newer version
+        working-directory: android/apps/android
+        run: |
+          mkdir -p /tmp/copies; cp app/build/outputs/apk/debug/*.apk /tmp/copies/older.apk
+          ./gradlew :app:assembleDebug -Pardia.core.abis=arm64-v8a -PwrenVersionName=0.1.1 -PwrenVersionCode="$((GITHUB_RUN_NUMBER + 1000))"
+          cp app/build/outputs/apk/debug/*.apk /tmp/copies/newer.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: Wren-test-copy
-          path: android/apps/android/app/build/outputs/apk/debug/*.apk
+          path: /tmp/copies/*.apk
           compression-level: 0
           retention-days: 3
           if-no-files-found: error

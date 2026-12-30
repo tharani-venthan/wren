@@ -1,6 +1,6 @@
 package com.ardia.android.devices
 
-import com.ardia.android.BuildConfig
+import com.ardia.android.support.TestServers
 import com.ardia.android.support.WrenAddresses
 import com.ardia.browser.SystemTrust
 import java.io.IOException
@@ -108,8 +108,7 @@ internal class Dropbox(private val token: String) : Cloud {
         private val jsonType = "application/json".toMediaType()
 
         /** A pretend Dropbox, in test copies of the app only: `adb shell setprop debug.wren.sync http://10.0.2.2:9700`. */
-        private val testServer: String? =
-            if (BuildConfig.DEBUG) runCatching { Runtime.getRuntime().exec(arrayOf("getprop", "debug.wren.sync")).inputStream.bufferedReader().readText().trim().ifEmpty { null } }.getOrNull() else null
+        private val testServer: String? = TestServers.address("sync")
         private val api = testServer ?: "https://api.dropboxapi.com"
         private val content = testServer ?: "https://content.dropboxapi.com"
         private val appKey = if (testServer != null) "test" else WrenAddresses.DROPBOX_APP_KEY
