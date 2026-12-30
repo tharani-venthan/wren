@@ -21,10 +21,10 @@ import org.json.JSONObject
 internal data class AppUpdate(val version: String, val code: Int, val url: String, val sha256: String, val size: Long) {
     companion object {
         /** The newest version in the list, or null when this phone already has it or the list makes no sense. */
-        fun parse(text: String, installed: Int): AppUpdate? = runCatching {
+        fun parse(text: String, installed: Int, downloads: String = WrenAddresses.DOWNLOADS): AppUpdate? = runCatching {
             val json = JSONObject(text)
             val update = AppUpdate(json.getString("version"), json.getInt("code"), json.getString("url"), json.getString("sha256").lowercase(), json.getLong("size"))
-            update.takeIf { it.code > installed && it.url.startsWith(WrenAddresses.DOWNLOADS) && it.sha256.matches(Regex("[0-9a-f]{64}")) && it.size in 1..MAX_BYTES }
+            update.takeIf { it.code > installed && it.url.startsWith(downloads) && it.sha256.matches(Regex("[0-9a-f]{64}")) && it.size in 1..MAX_BYTES }
         }.getOrNull()
 
         private const val MAX_BYTES = 300L * 1024 * 1024
@@ -57,6 +57,11 @@ internal object AppUpdates {
             else -> null
         }
 
+    /** A list and a file on the computer next to it, in test copies of the app only. */
+    private val testServer: String? = TestServers.address("updates")
+    private val list = testServer?.let { "$it/latest.json" } ?: WrenAddresses.UPDATES
+    private val downloads = testServer?.let { "$it/" } ?: WrenAddresses.DOWNLOADS
+
     private val client: OkHttpClient by lazy {
         com.ardia.browser.SystemTrust.client().cookieJar(CookieJar.NO_COOKIES).cache(null).connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
     }
@@ -79,7 +84,7 @@ internal object AppUpdates {
         mutableState.value = State.Checking
         val text = withContext(Dispatchers.IO) {
             runCatching {
-                client.newCall(Request.Builder().url(WrenAddresses.UPDATES).build()).execute().use { response ->
+                client.newCall(Request.Builder().url(list).build()).execute().use { response ->
                     // Until the first update is out there is no list.
                     if (response.code == 404) return@use ""
                     if (!response.isSuccessful) return@use null
@@ -95,7 +100,7 @@ internal object AppUpdates {
             return null
         }
         memory(context).edit().putLong(CHECKED_AT, now).apply()
-        val update = AppUpdate.parse(text, BuildConfig.VERSION_CODE)
+        val update = AppUpdate.parse(text, BuildConfig.VERSION_CODE, downloads)
         mutableState.value = if (update == null) State.UpToDate else State.Available(update)
         return update
     }

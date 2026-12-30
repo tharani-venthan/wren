@@ -14,12 +14,20 @@ sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 tools="$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)"
 [ ! -e "$work" ] || { echo "$work is there already"; exit 1; }
 mkdir -p "$work/get" "$work/files"
-gh run download "$3" --dir "$work/get" --name Wren-mac &
-gh run download "$4" --dir "$work/get" --name Wren-windows &
-gh run download "$5" --dir "$work/get" --pattern 'Wren-*-android' &
-wait
-find "$work/get" -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*-update.exe' \) -exec mv {} "$work/files/" \;
-apk="$(find "$work/get" -type f -name '*.apk')"
+# A piece at a time, so a slow or shaky line doesn't start over. All at once, each says how it goes in its own file.
+get() { python3 -I "$here/fetch.py" "$1" "$2" "$work/get/$3" "$4" > "$work/get-$3$4.txt" 2>&1; }
+android="$(gh api "repos/$GH_REPO/actions/runs/$5/artifacts" -q '.artifacts[].name | select(test("^Wren-.*-android$"))')"
+get "$3" Wren-mac mac .dmg & jobs=($!)
+get "$4" Wren-windows windows -setup.exe & jobs+=($!)
+get "$4" Wren-windows windows -update.exe & jobs+=($!)
+get "$4" Wren-windows windows sha256.txt & jobs+=($!)
+get "$5" "$android" android .apk & jobs+=($!)
+for job in "${jobs[@]}"; do wait "$job"; done
+(cd "$work/get/mac" && shasum -a 256 -c ./*.sha256)
+(cd "$work/get/windows" && tr -d '\r' < sha256.txt | shasum -a 256 --ignore-missing -c -)
+(cd "$work/get/android" && shasum -a 256 -c ./*.sha256)
+mv "$work"/get/mac/*.dmg "$work"/get/windows/*.exe "$work/files/"
+apk="$(find "$work/get/android" -type f -name '*.apk')"
 "$tools/apksigner" sign --ks "$keys/wren-android.keystore" --ks-key-alias wren \
   --ks-pass "file:$keys/wren-android-password.txt" --v4-signing-enabled false \
   --out "$work/files/$(basename "$apk")" "$apk"
