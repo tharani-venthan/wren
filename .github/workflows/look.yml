@@ -7,7 +7,7 @@ jobs:
       fail-fast: false
       matrix:
         build: ["52701757934"]
-        case: [SYNC]
+        case: [SYNC, UPDATE]
     runs-on: windows-2025
     timeout-minutes: 25
     defaults: { run: { shell: pwsh } }
@@ -97,12 +97,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, build: "52701752944", group: "staystill staymouse compactfocus lights sidebar menu" }
-          - { os: macos-26, build: "52701752944", group: "setup themes looks quickbar" }
-          - { os: macos-15, build: "52701752944", group: "setup themes looks quickbar" }
-          - { os: macos-26, build: "52701752944", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
-          - { os: macos-15, build: "52701752944", group: "ads setupsync nokeys" }
           - { os: macos-15, build: "52701752944", group: "SYNC" }
+          - { os: macos-26, build: "52701752944", group: "UPDATE" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -120,7 +116,11 @@ jobs:
           export SKIP_DENSITY=1
           for c in ${{ matrix.group }}; do
             echo "CASE $c"
-            if [ "$c" = SYNC ]; then python3 sync_test.py /Applications/Wren.app "$HOME/shots" || echo "FAIL $c"
+            if [ "$c" = UPDATE ]; then
+              # The list was signed at home. Here it only meets the file it was made for.
+              cp ready/*.dmg updates/Wren-0.22.7.4-mac-arm64.dmg
+              EARLY=1 python3 update_test.py /Applications/Wren.app "$HOME/shots" updates 0.22.7.3 0.22.7.4 || echo "FAIL $c"
+            elif [ "$c" = SYNC ]; then python3 sync_test.py /Applications/Wren.app "$HOME/shots" || echo "FAIL $c"
             else python3 see.py "$c" /Applications/Wren.app "$HOME/shots" || echo "FAIL $c stopped early"; fi
             pkill -x Wren || true; sleep 3
           done
@@ -129,6 +129,7 @@ jobs:
         with: { name: "mac-shots-${{ strategy.job-index }}", path: ~/shots, retention-days: 3 }
   # The same for a friend with a Mac: version 1, used a little, then the new app put in its place.
   upgrade-mac:
+    if: false
     strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

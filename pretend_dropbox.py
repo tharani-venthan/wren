@@ -31,6 +31,8 @@ class PretendDropbox:
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0)); path = self.path
+                # A line that was still open doesn't get an answer either.
+                if box.is_down: self.close_connection = True; return
                 with box.lock:
                     box.asked.append(path)
                     for t in list(box.trouble):
@@ -80,13 +82,16 @@ class PretendDropbox:
         self.handler, self.port = Handler, port
         self.up()
 
+    is_down = False
+
     def up(self):
+        self.is_down = False
         ThreadingHTTPServer.allow_reuse_address = True
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), self.handler); self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def down(self):
-        self.server.shutdown(); self.server.server_close()
+        self.is_down = True; self.server.shutdown(); self.server.server_close()
 
 
 def secret_of(words):

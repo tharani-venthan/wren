@@ -2,7 +2,7 @@
 """Wren updates itself, from a list and a file served on this computer.
   update_test.py <chrome.exe or /Applications/Wren.app> <folder for pictures> <folder with the lists and files> <old version> <new version>
 The list and its signature are made with release/lists.mjs, for http://127.0.0.1:9750/."""
-import base64, functools, json, os, platform, plistlib, shutil, subprocess, sys, tempfile, threading, time, urllib.request
+import base64, json, os, platform, plistlib, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import websocket
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -96,33 +96,35 @@ threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Files).serve_fo
 name = next(n for n in os.listdir(READY) if n.endswith("-update.exe" if WIN else ".dmg"))
 say(installed() == OLD, f"{OLD} is installed", installed())
 
-# The same list, with a file that somebody changed on the way.
+def open_about():
+    call(ask("/json/version")["webSocketDebuggerUrl"], "Target.createTarget", {"url": "chrome://settings/help"}); until(lambda: says(), 20)
+
+
+# The same list, with a file that somebody changed on the way. Nobody opens the About page first: Wren looks by itself.
 bad = tempfile.mkdtemp(prefix="wren-bad-"); shutil.copytree(READY, bad, dirs_exist_ok=True)
 with open(f"{bad}/{name}", "r+b") as f: f.seek(-2000, 2); b = f.read(1); f.seek(-2000, 2); f.write(bytes([b[0] ^ 1]))
-Files.folder = bad; start("chrome://settings/help")
-say(until(lambda: any(name in a for a in asked), 120), "Wren downloads the update", asked)
-until(lambda: "true" not in (says() or "true") or "rror" in says() or "ailed" in says(), 90); time.sleep(5)
-print("tabs:", [t["url"] for t in ask("/json")] if until(lambda: ask("/json/version"), 5) else "Wren is not open", flush=True)
-log("after the changed file"); state = says()
-if about(): shot("1-changed-file")
+Files.folder = bad; start()
+say(until(lambda: any("appcast" in a for a in asked), 100), "Wren looks for updates by itself", asked)
+open_about()
+say(until(lambda: any(name in a for a in asked), 100), "Wren downloads the update", asked)
+until(lambda: re.search("rror|ailed|erif|invalid", says() or ""), 60); time.sleep(4)
+state = says(); log("after the changed file"); shot("1-changed-file")
 say("| true" in str(state) and installed() == OLD, "a changed file is refused", (state, installed())); close()
 
-# The right file. Nobody opens the About page first: Wren looks by itself.
-Files.folder = READY; asked.clear(); start()
-say(until(lambda: any("appcast" in a for a in asked), 150), "Wren looks for updates by itself", asked)
-call(ask("/json/version")["webSocketDebuggerUrl"], "Target.createTarget", {"url": "chrome://settings/help"})
+# The right file.
+Files.folder = READY; asked.clear(); start(); open_about()
 say(until(lambda: "| false" in (says() or ""), 240), "the About page offers to restart", says()); log("after the right file"); shot("2-ready")
 page("root.querySelector('#relaunch').click(); return 1;")
 if EARLY:
     print("installed after the restart:", installed(), "| Wren open again by itself:", bool(until(lambda: ask("/json/version"), 60)), flush=True)
-    try: about() or call(ask("/json/version")["webSocketDebuggerUrl"], "Target.createTarget", {"url": "chrome://settings/help"}); time.sleep(6); shot("3-after")
+    try: time.sleep(5); about() or open_about(); shot("3-after")
     except Exception as e: print("looking after", e)
     print(f"RESULT {len(failed)} failed", failed, flush=True); sys.exit(bool(failed))
 say(until(lambda: installed().endswith(NEW), 120), f"after the restart it is {NEW}", installed())
 print("Wren open again by itself:", bool(until(lambda: ask("/json/version"), 40)), flush=True)
 try: close()
 except Exception: pass
-start("chrome://settings/help")
+start(); open_about()
 text = until(lambda: (lambda t: t if t and NEW in t else None)(page("return root.textContent.replace(/\\s+/g, ' ')")), 40)
 say(bool(text), "the new version runs and says its number", (text or "")[:160]); time.sleep(8)
 say("| true" in str(says()), "and finds nothing newer", says()); shot("3-new-version"); close()

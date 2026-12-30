@@ -31,8 +31,11 @@ class Wren:
         exe = APP if WIN else APP + "/Contents/MacOS/Wren"
         self.proc = subprocess.Popen([exe, f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check", "--window-size=1200,760",
             f"--remote-debugging-port={self.port}", "--remote-allow-origins=*", "--enable-logging", "--log-level=1", f"--wren-sync-test-server=http://127.0.0.1:{server.port}",
-            *([] if WIN else ["--use-mock-keychain"]), *(urls or ["about:blank"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            *([] if WIN else ["--use-mock-keychain"]), *([u for u in urls if not u.startswith("chrome:")] or ["about:blank"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not until(lambda: self.ask("/json/version"), 40): raise SystemExit(f"{self.name} didn't start")
+        # Wren doesn't open its own pages from the command line, like every Chromium.
+        for u in urls:
+            if u.startswith("chrome:"): self.open(u)
 
     def stop(self):
         try: self.call(self.ask("/json/version")["webSocketDebuggerUrl"], "Browser.close")

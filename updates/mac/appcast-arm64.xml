@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Wren</title>
+    <item>
+      <title>Wren 0.22.7.4</title>
+      <pubDate>Wed, 30 Dec 2026 10:33:59 GMT</pubDate>
+      <sparkle:version>0.22.7.4</sparkle:version>
+      <sparkle:shortVersionString>0.22.7.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <enclosure url="http://127.0.0.1:9750/Wren-0.22.7.4-mac-arm64.dmg" length="115225892" type="application/octet-stream" sparkle:edSignature="+MrpUGhDhR3UMNPBTDaRAVQZpWy7uV7V6MrUV3jsM1tFM1PA4tHkgOYavSYQhr/R8wRbe5gZakVvLHInW3oNDQ==" />
+    </item>
+  </channel>
+</rss>
