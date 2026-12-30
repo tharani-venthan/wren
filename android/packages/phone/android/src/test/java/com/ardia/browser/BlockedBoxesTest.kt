@@ -12,7 +12,6 @@ class BlockedBoxesTest {
     @Test
     fun onlyThingsThatTakeUpRoomAreNoted() {
         val boxes = BlockedBoxes()
-        boxes.note("https://ads.example/tag.js", "*/*")
         boxes.note("https://ads.example/beacon", null)
         assertNull(boxes.takeScript())
         boxes.note("https://ads.example/banner.png", picture)
@@ -20,6 +19,19 @@ class BlockedBoxesTest {
         val script = boxes.takeScript()!!
         assertTrue(script.contains("banner.png") && script.contains("ads.example"))
         assertTrue(script.endsWith("]);"))
+    }
+
+    @Test
+    fun aBlockedScriptHasItsEmptyPlacesClosedOncePerPage() {
+        val boxes = BlockedBoxes()
+        boxes.note("https://ads.example/tag.js", "*/*")
+        val script = boxes.takeScript()!!
+        assertTrue(script.endsWith("([]);"))
+        boxes.note("https://ads.example/more.js", "*/*")
+        assertNull(boxes.takeScript())
+        boxes.clear()
+        boxes.note("https://ads.example/tag.js", "*/*")
+        assertTrue(boxes.takeScript() != null)
     }
 
     @Test

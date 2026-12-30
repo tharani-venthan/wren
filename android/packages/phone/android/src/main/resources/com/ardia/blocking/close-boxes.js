@@ -4,6 +4,8 @@
   const PART_OF_PAGE = /^(HTML|BODY|MAIN|ARTICLE|HEADER|NAV|FOOTER|FORM|TABLE|THEAD|TBODY|TR|TD|TH|UL|OL|DL|DIALOG|FIELDSET)$/;
   const CONTENT = "img,video,audio,canvas,svg,iframe,object,embed,input,button,select,textarea";
   const LEVELS = 6;
+  // Places that a script fills with an ad. When the script is blocked they stay empty.
+  const SLOTS = 'ins.adsbygoogle,[id^="div-gpt-ad"],[id^="google_ads_"],[data-ad-slot],[data-ad-client],[data-google-query-id],amp-ad';
 
   const size = (el) => el.getBoundingClientRect();
   const shown = (el) => {
@@ -44,17 +46,24 @@
 
   const isPixel = (el) => [el.getAttribute("width"), el.getAttribute("height")].some((side) => side !== null && parseFloat(side) <= 3);
 
+  const closeAround = (start) => {
+    let box = start;
+    for (let level = 0; box && level < LEVELS; level += 1, box = box.parentElement) {
+      if (!isLeftover(box)) break;
+      if (size(box).height >= 8) close(box);
+    }
+  };
+
   const tidy = () => {
     for (const el of document.querySelectorAll("iframe,img,embed,object")) {
       if (!blocked.has(el.currentSrc || el.src || el.data)) continue;
       const pixel = isPixel(el);
       hide(el);
-      if (pixel) continue;
-      let box = el.parentElement;
-      for (let level = 0; box && level < LEVELS; level += 1, box = box.parentElement) {
-        if (!isLeftover(box)) break;
-        if (size(box).height >= 8) close(box);
-      }
+      if (!pixel) closeAround(el.parentElement);
+    }
+    // Where a filter list hid the place itself, the box around it can still be there.
+    for (const el of document.querySelectorAll(SLOTS)) {
+      if (el.tagName !== "SCRIPT") closeAround(getComputedStyle(el).display === "none" ? el.parentElement : el);
     }
   };
 

@@ -54,7 +54,7 @@ internal fun AnswerNote(answer: String, onCite: (Int) -> Unit) {
                     Modifier.fillMaxWidth().clip(Corners.panel).background(scheme.surfaceContainer).padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    for (line in note.lead) NoteLine(line, NoteType.lead, onCite)
+                    for (line in note.lead) NoteLine(line, NoteType.lead, onCite, inList = note.lead.size > 1)
                 }
             }
             for (section in note.sections) {
@@ -64,7 +64,7 @@ internal fun AnswerNote(answer: String, onCite: (Int) -> Unit) {
                         Text(section.title, style = NoteType.title, color = scheme.onSurface, modifier = Modifier.semantics { heading() })
                     }
                     Column(Modifier.padding(start = emojiRoom), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (line in section.lines) NoteLine(line, NoteType.line, onCite)
+                        for (line in section.lines) NoteLine(line, NoteType.line, onCite, inList = section.lines.size > 1)
                     }
                 }
             }
@@ -73,10 +73,11 @@ internal fun AnswerNote(answer: String, onCite: (Int) -> Unit) {
 }
 
 @Composable
-private fun NoteLine(line: ResearchNote.Line, style: TextStyle, onCite: (Int) -> Unit) {
+private fun NoteLine(line: ResearchNote.Line, style: TextStyle, onCite: (Int) -> Unit, inList: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val text = noteText(line.text, scheme.onSurfaceVariant, onCite)
-    if (!line.isPoint) {
+    // One line isn't a list.
+    if (!line.isPoint || !inList) {
         Text(text, style = style, color = scheme.onSurface)
         return
     }

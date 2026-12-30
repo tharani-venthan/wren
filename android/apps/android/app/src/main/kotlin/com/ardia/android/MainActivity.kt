@@ -199,6 +199,9 @@ class MainActivity : ComponentActivity() {
         ready.closeSettings()
         ready.closeLibrary()
         ready.closeArchive()
+        ready.reading.closeResearch()
+        ready.reading.closeReader()
+        ready.reading.closeSummary()
     }
 
     private fun perform(ready: Browser, action: LinkAction) {
