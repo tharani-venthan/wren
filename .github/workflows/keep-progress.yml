@@ -1,0 +1,32 @@
+# Saved builds are deleted after three days. This copies one for longer, so a
+# later build can still carry on from it. It compiles nothing. Afterwards give
+# the number of THIS run to "continue_from".
+name: Keep a saved build
+on:
+  workflow_dispatch:
+    inputs:
+      mac: { description: "Number of the Mac build to keep", type: string, default: "" }
+      windows: { description: "Number of the Windows build to keep", type: string, default: "" }
+      days: { description: "Days to keep it", type: string, default: "14" }
+permissions:
+  contents: read
+  actions: read
+jobs:
+  keep:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac-progress, which: mac }
+          - { name: windows-progress, which: windows }
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - if: inputs[matrix.which] != ''
+        uses: actions/download-artifact@v4
+        with: { name: "${{ matrix.name }}", path: "${{ runner.temp }}/save", run-id: "${{ inputs[matrix.which] }}", github-token: "${{ github.token }}" }
+      - if: inputs[matrix.which] != ''
+        run: ls -l "$RUNNER_TEMP/save"; df -h /
+      - if: inputs[matrix.which] != ''
+        uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.name }}", path: "${{ runner.temp }}/save", compression-level: 0, retention-days: "${{ inputs.days }}", if-no-files-found: error }
