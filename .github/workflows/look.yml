@@ -3,6 +3,7 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -22,11 +23,7 @@ jobs:
           Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           $exe = "$env:LOCALAPPDATA\Wren\Wren\Application\chrome.exe"
           $env:PYTHONUTF8 = '1'
-          if ('${{ matrix.case }}' -eq 'UPDATE') {
-            # The list was signed at home. Here it only meets the file it was made for.
-            Copy-Item D:\ready\*-update.exe updates\Wren-0.22.7.4-windows-x64-update.exe
-            python update_test.py $exe D:\shots updates 0.22.7.3 0.22.7.4 }
-          elseif ('${{ matrix.case }}' -eq 'SYNC') { python sync_test.py $exe D:\shots } else { python see.py ${{ matrix.case }} $exe D:\shots }
+          if ('${{ matrix.case }}' -eq 'SYNC') { python sync_test.py $exe D:\shots } else { python see.py ${{ matrix.case }} $exe D:\shots }
       - if: always()
         id: crash
         run: |
@@ -47,6 +44,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}", path: 'D:\shots', retention-days: 3 }
   # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
   upgrade:
+    if: false
     strategy: { fail-fast: false, matrix: { wren: [closed, open, shown] } }
     runs-on: windows-2025
     timeout-minutes: 20
@@ -90,6 +88,28 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "upgrade-${{ matrix.wren }}", path: 'D:\shots', retention-days: 3 }
+  # The real thing: 0.22.7.3 finds 0.22.7.4, checks it, and becomes it.
+  update:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Wren-windows, path: 'D:\old', run-id: "52701757934", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: Wren-windows, path: 'D:\new', run-id: "52733018325", github-token: "${{ github.token }}" }
+      - run: |
+          Set-DisplayResolution -Width 1600 -Height 900 -Force -ErrorAction Continue
+          python -m pip install --quiet pillow websocket-client
+          Start-Process (Get-ChildItem D:\old\*-setup.exe).FullName '/S' -Wait
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+          Copy-Item D:\new\*-update.exe updates\
+          $env:PYTHONUTF8 = '1'
+          python update_test.py "$env:LOCALAPPDATA\Wren\Wren\Application\chrome.exe" D:\shots updates 0.22.7.3 0.22.7.4
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: win-UPDATE, path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
     if: false
