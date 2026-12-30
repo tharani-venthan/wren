@@ -5,6 +5,7 @@ The list and its signature are made with release/lists.mjs, for http://127.0.0.1
 import base64, functools, json, os, platform, plistlib, shutil, subprocess, sys, tempfile, threading, time, urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import websocket
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 APP, SHOTS, READY, OLD, NEW = sys.argv[1:6]
 WIN = platform.system() == "Windows"
@@ -37,6 +38,10 @@ class Files(SimpleHTTPRequestHandler):
 def installed():
     if WIN: return subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Item '{APP}').VersionInfo.ProductVersion"], capture_output=True, text=True).stdout.strip()
     return plistlib.load(open(APP + "/Contents/Info.plist", "rb"))["CFBundleShortVersionString"]
+
+
+# An early try before the next version exists: the file holds the same version, offered as if it were newer.
+EARLY = os.environ.get("EARLY") == "1"
 
 
 def ask(path): return json.load(urllib.request.urlopen(f"http://127.0.0.1:{DEBUG}{path}", timeout=5))
@@ -93,6 +98,11 @@ say(until(lambda: any("appcast" in a for a in asked), 150), "Wren looks for upda
 call(ask("/json/version")["webSocketDebuggerUrl"], "Target.createTarget", {"url": "chrome://settings/help"})
 say(until(lambda: "| false" in (says() or ""), 240), "the About page offers to restart", says() if about() else "no page"); shot("2-ready")
 page("root.querySelector('#relaunch').click(); return 1;")
+if EARLY:
+    print("installed after the restart:", installed(), "| Wren open again by itself:", bool(until(lambda: ask("/json/version"), 60)), flush=True)
+    try: about() or call(ask("/json/version")["webSocketDebuggerUrl"], "Target.createTarget", {"url": "chrome://settings/help"}); time.sleep(6); shot("3-after")
+    except Exception as e: print("looking after", e)
+    print(f"RESULT {len(failed)} failed", failed, flush=True); sys.exit(bool(failed))
 say(until(lambda: installed() == NEW, 120), f"after the restart it is {NEW}", installed())
 print("Wren open again by itself:", bool(until(lambda: ask("/json/version"), 40)), flush=True)
 try: close()

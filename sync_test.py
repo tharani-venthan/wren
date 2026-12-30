@@ -3,6 +3,7 @@
   sync_test.py <chrome.exe or Wren.app> <folder for pictures>"""
 import json, os, platform, subprocess, sys, tempfile, time, urllib.request
 import websocket
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 from pretend_dropbox import PretendDropbox, unlock
 
 APP, SHOTS = sys.argv[1], sys.argv[2]

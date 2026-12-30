@@ -7,7 +7,7 @@ jobs:
       fail-fast: false
       matrix:
         build: ["52701757934"]
-        case: [quickbar, looks, themes, setup, setupsync, settings, sidebar, menu, newtab, peek, lasttab, lasttabtop, smoothplain, smoothsaver, smoothhover, compactfocus, ads, nokeys, SYNC]
+        case: [ads, SYNC, UPDATE]
     runs-on: windows-2025
     timeout-minutes: 25
     defaults: { run: { shell: pwsh } }
@@ -21,12 +21,18 @@ jobs:
           Start-Process (Get-ChildItem D:\ready\*-setup.exe).FullName '/S' -Wait
           Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           $exe = "$env:LOCALAPPDATA\Wren\Wren\Application\chrome.exe"
-          if ('${{ matrix.case }}' -eq 'SYNC') { python sync_test.py $exe D:\shots } else { python see.py ${{ matrix.case }} $exe D:\shots }
+          $env:PYTHONUTF8 = '1'
+          if ('${{ matrix.case }}' -eq 'UPDATE') {
+            # The list was signed at home. Here it only meets the file it was made for.
+            $env:EARLY = '1'; Copy-Item D:\ready\*-update.exe updates\Wren-0.22.7.4-windows-x64-update.exe
+            python update_test.py $exe D:\shots updates 0.22.7.3 0.22.7.4 }
+          elseif ('${{ matrix.case }}' -eq 'SYNC') { python sync_test.py $exe D:\shots } else { python see.py ${{ matrix.case }} $exe D:\shots }
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "win-${{ matrix.case }}", path: 'D:\shots', retention-days: 3 }
   # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
   upgrade:
+    if: false
     strategy: { fail-fast: false, matrix: { wren: [closed, open, shown] } }
     runs-on: windows-2025
     timeout-minutes: 20

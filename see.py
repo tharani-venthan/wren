@@ -1270,30 +1270,37 @@ AD_PAGE = """<!doctype html><title>Ad page</title><body style="margin:0;font:16p
 <p id="above">Above the ad</p>
 <ins id="box" class="adsbygoogle" data-ad-client="ca-pub-1234567890123456" data-ad-slot="1234567890" style="display:block;width:728px;height:250px;background:#fc6"></ins>
 <div id="div-gpt-ad-1234567890-0" class="gpt" style="width:300px;height:250px;background:#9d9"></div>
-<iframe id="frame" src="https://googleads.g.doubleclick.net/pagead/ads" width="728" height="90" style="background:#6cf"></iframe>
+<iframe id="frame" src="http://googleads.g.doubleclick.net/pagead/ads" width="728" height="90" style="background:#6cf"></iframe>
 <p id="below">Below the ad</p>
-<script>window.loaded = []; for (const u of ['https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js']) {
+<script>window.loaded = []; for (const u of ['http://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'http://securepubads.g.doubleclick.net/tag/js/gpt.js', 'http://cdn.wren-test.example/ordinary.js']) {
   const s = document.createElement('script'); s.src = u; s.onload = () => loaded.push('came ' + u); s.onerror = () => loaded.push('stopped ' + u); document.head.append(s); }</script>"""
 
 
 def case_ads():
-    """An ad doesn't load, and its box goes away with it."""
+    """An ad doesn't load, and its box goes away with it. This computer plays the ad servers, and notes what asks them for something."""
     import threading
-    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    came = []
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
-            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(AD_PAGE.encode())
+            host = self.headers.get("Host", "").split(":")[0]; news = host.startswith("news."); came.append(host)
+            self.send_response(200); self.send_header("Content-Type", "text/html" if news else "text/javascript"); self.end_headers()
+            self.wfile.write(AD_PAGE.encode() if news else b"window.ran = (window.ran || []).concat(document.currentScript.src);")
         def log_message(self, *a): pass
-    server = HTTPServer(("127.0.0.1", 0), Page); threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Page); threading.Thread(target=server.serve_forever, daemon=True).start()
     prefs({**BASE, "helium.services.enabled": True, "helium.services.user_consented": True})
-    start("about:blank")
+    # The lists leave 127.0.0.1 alone, for people who build pages. So the page gets a name, as a real one has.
+    here = f"127.0.0.1:{server.server_port}"
+    start("about:blank", switches=["--host-resolver-rules=" + ", ".join(f"MAP {h} {here}" for h in ("*.wren-test.example", "*.googlesyndication.com", "*.doubleclick.net"))])
     # The blocker reads its lists once, the first time Wren opens.
     time.sleep(30)
-    open_tab(f"http://127.0.0.1:{server.server_port}/", 6)
+    open_tab("http://news.wren-test.example/", 6)
     look = """(() => { const r = id => { const e = document.getElementById(id); return e ? Math.round(e.getBoundingClientRect().height) : 0; };
-      return {box: r('box'), gpt: r('div-gpt-ad-1234567890-0'), frame: r('frame'), gap: Math.round(document.getElementById('below').getBoundingClientRect().top - document.getElementById('above').getBoundingClientRect().bottom), loaded}; })()"""
-    seen = wait_for(lambda: js("127.0.0.1", look) or {}, lambda r: r.get("box") == 0 and len(r.get("loaded", [])) == 2, 20)
-    say(len(seen.get("loaded", [])) == 2 and all(x.startswith("stopped") for x in seen["loaded"]), "the ads don't load", seen)
+      return {box: r('box'), gpt: r('div-gpt-ad-1234567890-0'), frame: r('frame'), gap: Math.round(document.getElementById('below').getBoundingClientRect().top - document.getElementById('above').getBoundingClientRect().bottom), ran: window.ran || []}; })()"""
+    seen = wait_for(lambda: js("news.wren-test", look) or {}, lambda r: r.get("box") == 0 and r.get("ran"), 20)
+    seen["came"] = sorted(set(came))
+    say("cdn.wren-test.example" in came and any("ordinary" in x for x in seen.get("ran", [])), "an ordinary script loads", seen)
+    say(not any(h.endswith(("doubleclick.net", "googlesyndication.com")) for h in came), "nothing asks the ad servers for anything", seen)
     say(seen.get("box") == 0 and seen.get("gpt") == 0, "the ads' boxes are gone", seen)
     say(seen.get("frame") == 0, "the blocked frame is gone too", seen)
     say(seen.get("gap", 999) < 40, "the text below moved up, with no hole left", seen)
