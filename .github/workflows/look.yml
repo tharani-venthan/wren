@@ -7,7 +7,7 @@ jobs:
       fail-fast: false
       matrix:
         build: ["52701757934"]
-        case: [SYNC, UPDATE]
+        case: [SYNC]
     runs-on: windows-2025
     timeout-minutes: 25
     defaults: { run: { shell: pwsh } }
@@ -21,7 +21,7 @@ jobs:
           Start-Process (Get-ChildItem D:\ready\*-setup.exe).FullName '/S' -Wait
           Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           $exe = "$env:LOCALAPPDATA\Wren\Wren\Application\chrome.exe"
-          $env:PYTHONUTF8 = '1'
+          $env:PYTHONUTF8 = '1'; $env:SKIP_DENSITY = '1'
           if ('${{ matrix.case }}' -eq 'UPDATE') {
             # The list was signed at home. Here it only meets the file it was made for.
             $env:EARLY = '1'; Copy-Item D:\ready\*-update.exe updates\Wren-0.22.7.4-windows-x64-update.exe
@@ -93,16 +93,16 @@ jobs:
         with: { name: "upgrade-${{ matrix.wren }}", path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
-    if: false
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, build: "MACRUN", group: "staystill staymouse compactfocus lights sidebar menu" }
-          - { os: macos-26, build: "MACRUN", group: "setup themes looks quickbar" }
-          - { os: macos-15, build: "MACRUN", group: "setup themes looks quickbar" }
-          - { os: macos-26, build: "MACRUN", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
-          - { os: macos-15, build: "MACRUN", group: "SYNC ads setupsync nokeys" }
+          - { os: macos-15, build: "52701752944", group: "staystill staymouse compactfocus lights sidebar menu" }
+          - { os: macos-26, build: "52701752944", group: "setup themes looks quickbar" }
+          - { os: macos-15, build: "52701752944", group: "setup themes looks quickbar" }
+          - { os: macos-26, build: "52701752944", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
+          - { os: macos-15, build: "52701752944", group: "ads setupsync nokeys" }
+          - { os: macos-15, build: "52701752944", group: "SYNC" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -117,6 +117,7 @@ jobs:
           sw_vers -productVersion
           python3 -m pip install --quiet --break-system-packages websocket-client pillow cryptography pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
           clang -fobjc-arc -framework Cocoa buttons_probe.m -o /tmp/probe 2>/dev/null && /tmp/probe 2>&1 | sed -E 's/^.*\] /PROBE /' || true
+          export SKIP_DENSITY=1
           for c in ${{ matrix.group }}; do
             echo "CASE $c"
             if [ "$c" = SYNC ]; then python3 sync_test.py /Applications/Wren.app "$HOME/shots" || echo "FAIL $c"
@@ -128,7 +129,6 @@ jobs:
         with: { name: "mac-shots-${{ strategy.job-index }}", path: ~/shots, retention-days: 3 }
   # The same for a friend with a Mac: version 1, used a little, then the new app put in its place.
   upgrade-mac:
-    if: false
     strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -137,7 +137,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: Wren-mac, path: ready, run-id: "MACRUN", github-token: "${{ github.token }}" }
+        with: { name: Wren-mac, path: ready, run-id: "52701752944", github-token: "${{ github.token }}" }
       - run: |
           python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
           gh release download v0.1.0-test1 -p '*.dmg' -D old

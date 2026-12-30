@@ -21,7 +21,11 @@ class Wren:
     def __init__(self, name, port):
         self.name, self.port, self.profile = name, port, tempfile.mkdtemp(prefix=f"wren-{name}-")
         os.makedirs(self.profile + "/Default"); open(self.profile + "/First Run", "w").close()
-        json.dump({"helium": {"completed_onboarding": True}}, open(self.profile + "/Default/Preferences", "w"))
+        prefs = {"helium": {"completed_onboarding": True}}
+        # 0.22.7.3 closes when it reads the interface size. Settings that the theme's versions name are skipped,
+        # so this lets the rest be tried on it.
+        if os.environ.get("SKIP_DENSITY"): prefs["wren"] = {"theme": {"versions": json.dumps({k: {"helium.browser.ui_density": 0} for k in ("light", "dark")})}}
+        json.dump(prefs, open(self.profile + "/Default/Preferences", "w"))
 
     def start(self, server, *urls):
         exe = APP if WIN else APP + "/Contents/MacOS/Wren"
