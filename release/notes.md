@@ -10,7 +10,17 @@
 - **Closing your last tab** now opens a new tab instead of jumping to a pinned one.
 - **Smoother sidebar on battery**, and tidier spacing and buttons.
 
-Android is the same as in version 1, so there's nothing to update there.
+## What's new everywhere
+
+- **The same on all your devices.** Connect your own Dropbox in Settings, Sync & devices. Bookmarks and pinned tabs follow you, and you can open what you left open on another device. Everything is locked before it leaves your device, so Dropbox can't read it. Keep the 12 words Wren shows you.
+- **Updates by themselves.** From this version on, Mac and Windows update Wren for you. On Android, Wren tells you when there's a new version.
+- **Send feedback** from inside Wren.
+- **Crash reports**, only if you say yes.
+
+## What's new on Android
+
+- **Browse for me** now reads like a clean note.
+- **Ads leave no empty boxes** behind.
 
 ## Already have version 1?
 
@@ -26,12 +36,15 @@ Your Mac asks this after each update, because this test version isn't registered
 **Windows**
 If Wren is open, close it and open it again afterwards.
 
+**Android, this once only**
+Version 1 has to be removed first, because Wren now has its own signing key. **This erases its tabs and bookmarks**, so write down anything you want to keep. Later versions install on top.
+
 ## Which file do I need?
 
 | You have | Download | Works on |
 |---|---|---|
-| A Mac | `Wren-0.22.7.2-mac-arm64.dmg` | Apple chip (M1 or newer), macOS 13 or newer |
-| A Windows PC | `Wren-0.22.7.2-windows-x64-setup.exe` | 64-bit Windows 10 or 11 |
+| A Mac | `Wren-0.22.7.4-mac-arm64.dmg` | Apple chip (M1 or newer), macOS 13 or newer |
+| A Windows PC | `Wren-0.22.7.4-windows-x64-setup.exe` | 64-bit Windows 10 or 11 |
 | An Android phone | `Wren-0.1.0-android.apk` | Android 10 or newer |
 
 The files are under **Assets**, at the bottom.
@@ -55,13 +68,11 @@ Your device will warn you about Wren. That's because this test version isn't reg
 
 ## Good to know
 
-- Wren doesn't update itself yet. New versions will appear on this page.
-- On Android, a later version may ask you to remove this one first. That would erase its tabs and bookmarks.
 - On Android, Google may ask you to prove you're not a robot.
 
 ## Tell us what you find
 
-What broke, what felt slow, and what you liked. A screenshot and your phone or computer model help a lot.
+What broke, what felt slow, and what you liked. In Wren, open Settings and look for **Send feedback**.
 
 ---
 

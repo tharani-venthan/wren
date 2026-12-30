@@ -24,6 +24,12 @@ private const val CUSTOM_TABS_TITLE_VISIBILITY = "android.support.customtabs.ext
 private const val CUSTOM_TABS_SHOW_PAGE_TITLE = 1
 private const val RETURN_GRACE_MS = 2_000L
 
+/** Whether there is a browser on the phone besides Wren. Some people turn Chrome off. */
+internal fun hasOtherBrowser(activity: Activity): Boolean {
+    val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+    return runCatching { activity.packageManager.queryIntentActivities(view, PackageManager.MATCH_ALL) }.getOrDefault(emptyList()).any { it.activityInfo.packageName != activity.packageName }
+}
+
 /** Opens a sign-in page in the phone's other browser, over Wren where that works. False when there is none. */
 internal fun openSignInPage(activity: Activity, url: String, chooserTitle: String): Boolean {
     val uri = Uri.parse(url)

@@ -214,6 +214,9 @@ std::map<std::string, std::string> TextMap(const base::DictValue* value) {
 struct WrenSyncService::Pending {
   std::vector<Dropbox::File> to_read;
   std::map<std::string, std::vector<Items>> incoming;
+  // Counts as read only once it is applied, or it would be skipped the next
+  // time when a later download fails.
+  std::map<std::string, std::string> revisions;
   struct Upload {
     std::string name;
     std::string text;
@@ -829,7 +832,7 @@ void WrenSyncService::OnDownloaded(Dropbox::File file,
       text ? base::JSONReader::ReadDict(*text, base::JSON_PARSE_RFC)
            : std::nullopt;
   // A file that can't be read isn't tried again until it changes.
-  read_[name] = file.revision;
+  pending_->revisions[name] = file.revision;
   if (content) {
     if (kind == kTabs) {
       const base::ListValue* windows = content->FindList("windows");
@@ -851,6 +854,13 @@ void WrenSyncService::Apply() {
     base::AutoReset<bool> applying(&applying_, true);
     for (const char* kind : kMergedKinds) {
       ApplyKind(kind, now);
+    }
+  }
+  for (const auto& [name, revision] : pending_->revisions) {
+    const std::string kind = name.substr(0, name.find('/'));
+    // Pinned tabs that aren't shared here yet are read once they are.
+    if (kind == kTabs || joined_.contains(kind)) {
+      read_[name] = revision;
     }
   }
 

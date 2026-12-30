@@ -674,7 +674,7 @@ internal fun AboutPane(syncOffered: Boolean, open: (SettingsPane) -> Unit) {
     }
     UpdateGroup()
     SettingsGroup(footer = if (syncOffered) "No accounts. Your data stays on your devices and in the sync folder you choose." else "No accounts. Your data stays on this phone.") {
-        item {
+        if (com.ardia.android.support.WrenAddresses.hasSentry) item {
             SettingsNavRow(
                 SettingsPane.Feedback.title,
                 leading = { SettingsIconBadge(ArdiaSymbols.handWaveFill, SettingsBadgeTints.green) },
