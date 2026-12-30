@@ -238,6 +238,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         }
     }
     LaunchedEffect(browser) { browser.notices.collect { snackbar.showSnackbar(it) } }
+    com.ardia.android.support.CrashPrompt(browser::notice)
     LaunchedEffect(browser) { browser.downloads.finished.collect { snackbar.showSnackbar("Downloaded $it") } }
     ArdiaRustTheme(choice, synced, incognito = privateContext, pageTone = pageTone.takeIf { surface == Surface.Browsing }) {
         val scheme = MaterialTheme.colorScheme

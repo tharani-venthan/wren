@@ -68,6 +68,7 @@ class ArdiaRustApp : Application(), SyncOwner {
 
     override fun onCreate() {
         super.onCreate()
+        com.ardia.android.support.CrashReports.install(this)
         com.ardia.logins.NativeLogins.install(this)
         FaviconCache.install(this)
         com.ardia.browser.SystemTrust.watch(this)
@@ -142,6 +143,10 @@ class ArdiaRustApp : Application(), SyncOwner {
         SystemEntryPoints.watch(this, store, scope)
         scope.launch(Dispatchers.Default) { dropUnlistedIcons(browser) }
         scope.launch { store.maintain() }
+        scope.launch {
+            val update = com.ardia.android.support.AppUpdates.checkQuietly(this@ArdiaRustApp) ?: return@launch
+            browser.notice("Wren ${update.version} is out. Get it in Settings.")
+        }
         browser.runAutoArchive()
         browser.engine.prepareNewWebView()
     }

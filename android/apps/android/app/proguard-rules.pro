@@ -1,4 +1,7 @@
--keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*,SourceFile,LineNumberTable
+
+# Wren's code is public, so its names stay readable in crash reports.
+-dontobfuscate
 
 -keep class com.sun.jna.** { *; }
 -keep class * implements com.sun.jna.Library { *; }

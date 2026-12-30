@@ -67,6 +67,7 @@ private fun homeRows(sync: AndroidSync?, canAskDefault: Boolean) = listOfNotNull
     RootEntry(SettingsPane.PictureInPicture, SettingsBadgeTints.pink, ArdiaSymbols.pipEnter, "PiP video keep playing in the background mini player skip length"),
     RootEntry(SettingsPane.SiteSettings, SettingsBadgeTints.teal, ArdiaSymbols.globe, "content blocking adblock ads trackers cookie banners trusted sites permissions camera microphone location swipe navigate collapse bottom bar"),
     RootEntry(SettingsPane.Experimental, SettingsBadgeTints.purple, ArdiaSymbols.sparkles),
+    RootEntry(SettingsPane.Feedback, SettingsBadgeTints.green, ArdiaSymbols.handWaveFill, "report a problem bug idea contact help support"),
     if (BuildConfig.DEBUG) RootEntry(SettingsPane.Debug, SettingsBadgeTints.purple, ArdiaSymbols.gearshapeFill) else null,
 )
 
@@ -87,7 +88,7 @@ private fun settingsRows(browser: Browser, sync: AndroidSync?, query: String): L
     val voice = if (talk != null) " Talk to Me voice download speed" else ""
     val nested = buildList {
         add(RootEntry(SettingsPane.ClearData, SettingsBadgeTints.pink, ArdiaSymbols.trash, "privacy delete history cookies cache archived tabs"))
-        add(RootEntry(SettingsPane.About, SettingsBadgeTints.blue, ArdiaSymbols.info, "version build credits licenses"))
+        add(RootEntry(SettingsPane.About, SettingsBadgeTints.blue, ArdiaSymbols.info, "version build credits licenses update"))
         add(RootEntry(SettingsPane.Licenses, SettingsBadgeTints.blue, ArdiaSymbols.docText, "open source acknowledgements third party notices"))
         if (!material) add(RootEntry(SettingsPane.Theme, SettingsBadgeTints.peach, ArdiaSymbols.paintpaletteFill, "edit custom colors"))
         if (appIcon != null) add(RootEntry(SettingsPane.AppIcon, SettingsBadgeTints.peach, ArdiaSymbols.squareStack))
@@ -126,6 +127,13 @@ internal fun SettingsHome(browser: Browser, sync: AndroidSync?, selectedCategory
         bottomBar = { SettingsSearch(query) { query = it } },
         scrollState = scroll,
     ) {
+        val update by com.ardia.android.support.AppUpdates.state.collectAsState()
+        val waiting = remember(update) { com.ardia.android.support.AppUpdates.waiting }
+        if (waiting != null && query.isBlank()) {
+            SettingsGroup {
+                item { SettingsNavRow("Update Wren", value = waiting.version, dot = true, leading = { SettingsIconBadge(ArdiaSymbols.info, SettingsBadgeTints.blue) }) { open(SettingsPane.About) } }
+            }
+        }
         if (rows.isEmpty()) {
             EmptyState(ArdiaSymbols.magnifyingglass, "No Results", "Try another search.")
         } else {
