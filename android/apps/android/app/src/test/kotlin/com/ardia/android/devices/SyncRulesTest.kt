@@ -43,7 +43,7 @@ class SyncRulesTest {
         val state = mapOf("x" to page("bar", "t", "u", time = 10))
         val removed = SyncRules.noteLocalChanges(state, emptyMap(), 20, "other")
         val moved = SyncRules.noteLocalChanges(state, mapOf("x" to state.getValue("x").copy(order = 5.0)), 30, "me")
-        assertEquals(5.0, moved.getValue("x").order)
+        assertTrue(5.0 == moved.getValue("x").order)
         assertEquals(11L, moved.getValue("x").time)
         assertTrue(SyncRules.merge(moved, removed).getValue("x").deleted)
         assertTrue(SyncRules.merge(removed, moved).getValue("x").deleted)
