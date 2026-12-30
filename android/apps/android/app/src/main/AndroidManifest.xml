@@ -121,6 +121,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="wren-chatgpt" android:host="signed-in" />
+                <data android:scheme="wren-sync" android:host="signed-in" />
             </intent-filter>
         </activity>
         <service

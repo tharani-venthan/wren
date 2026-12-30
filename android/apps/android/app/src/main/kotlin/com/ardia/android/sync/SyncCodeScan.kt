@@ -55,7 +55,12 @@ import com.ardia.sync.SyncJoin
 fun offersSyncCodeScan(context: Context): Boolean = CameraAccessCheck.hasCamera(context)
 
 @Composable
-fun SyncCodeScanner(sync: AndroidSync, onDone: () -> Unit) {
+fun SyncCodeScanner(sync: AndroidSync, onDone: () -> Unit) =
+    CodeScanner(words = 24, hint = SyncJoin.MAC_HINT, rejectedText = SyncJoin.SCAN_REJECTED, isValid = { sync.checkPhrase(it).isValid }, use = sync::usePhrase, onDone = onDone)
+
+/** Looks for the code that a computer shows. [use] gets a code that [isValid], and says whether it worked. */
+@Composable
+internal fun CodeScanner(words: Int, hint: String, rejectedText: String, isValid: (String) -> Boolean, use: (String) -> Boolean, onDone: () -> Unit) {
     val context = LocalContext.current
     var access by remember { mutableStateOf(CameraAccessCheck.initial(context)) }
     var rejected by remember { mutableStateOf(false) }
@@ -76,12 +81,12 @@ fun SyncCodeScanner(sync: AndroidSync, onDone: () -> Unit) {
                     lifecycle = LocalLifecycleOwner.current,
                     judge = { payload ->
                         when (payload) {
-                            is ScanVerdict.Accept -> if (sync.usePhrase(payload.phrase)) onDone() else rejected = true
+                            is ScanVerdict.Accept -> if (use(payload.phrase)) onDone() else rejected = true
                             ScanVerdict.Reject -> rejected = true
                             ScanVerdict.Repeat -> Unit
                         }
                     },
-                    isValid = { sync.checkPhrase(it).isValid },
+                    isValid = isValid,
                     onUnavailable = { access = CameraAccess.Unsupported },
                 )
                 Box(
@@ -103,15 +108,15 @@ fun SyncCodeScanner(sync: AndroidSync, onDone: () -> Unit) {
                 }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     when (access) {
-                        CameraAccess.Denied -> Blocked("Wren needs the camera to scan the code. You can turn it on in Settings, or type the 24 words instead.") {
+                        CameraAccess.Denied -> Blocked("Wren needs the camera to scan the code. You can turn it on in Settings, or type the $words words instead.") {
                             Button(onClick = { context.startActivity(CameraAccessCheck.appSettings(context)) }) { Text("Open Settings") }
                         }
-                        CameraAccess.Unsupported -> Blocked("This phone’s camera isn’t available. Type the 24 words instead.")
+                        CameraAccess.Unsupported -> Blocked("This phone’s camera isn’t available. Type the $words words instead.")
                         else -> Unit
                     }
                 }
                 Text(
-                    if (rejected) SyncJoin.SCAN_REJECTED else SyncJoin.MAC_HINT,
+                    if (rejected) rejectedText else hint,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 24.dp),
                     style = MaterialType.bodyMedium,
                     color = Color.White,

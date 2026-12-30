@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 internal enum class SettingsPane(val title: String) {
     Root("Settings"),
     Sync("Sync With Computer"),
+    Devices("Sync & Devices"),
     General("General"),
     Passwords(PasswordsWords.title),
     Tabs("Tabs"),
@@ -204,6 +205,7 @@ private fun SettingsDestination(
     ) {
         when (pane) {
             SettingsPane.Sync -> sync?.let { Column(Modifier.fillMaxWidth()) { SyncSettingsPage(it) } }
+            SettingsPane.Devices -> DevicesPane(browser)
             SettingsPane.General -> GeneralPane(browser, push)
             SettingsPane.Passwords -> PasswordsPane(syncOffered = sync != null, openSync = { push(SettingsPane.Sync) })
             SettingsPane.Tabs -> TabsPane(browser)

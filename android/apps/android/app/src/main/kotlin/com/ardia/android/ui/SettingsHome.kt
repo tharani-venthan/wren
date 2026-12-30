@@ -58,6 +58,7 @@ private fun homeRows(sync: AndroidSync?, canAskDefault: Boolean) = listOfNotNull
         val drive = if (it.offersGoogleDrive) " Google Drive" else ""
         RootEntry(SettingsPane.Sync, SettingsBadgeTints.blue, ArdiaSymbols.macbookAndIphone, "Mac Linux Windows connect pair devices folder recovery phrase QR code$drive")
     },
+    if (com.ardia.android.devices.Dropbox.isAvailable) RootEntry(SettingsPane.Devices, SettingsBadgeTints.teal, ArdiaSymbols.macbookAndIphone, "Mac Windows computer Dropbox bookmarks pinned tabs open tabs recovery words QR code") else null,
     RootEntry(SettingsPane.General, SettingsBadgeTints.blue, ArdiaSymbols.gearshapeFill, "open app links privacy clear data on exit set up again" + if (canAskDefault) " default browser" else ""),
     sync?.let { RootEntry(SettingsPane.Passwords, SettingsBadgeTints.green, ArdiaSymbols.keyFill, "autofill save logins biometrics fingerprint screen lock") },
     RootEntry(SettingsPane.Tabs, SettingsBadgeTints.amber, ArdiaSymbols.squareFillOnSquareFill, "tab view grid stack archive inactive archived export open"),
