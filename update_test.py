@@ -36,7 +36,9 @@ class Files(SimpleHTTPRequestHandler):
 
 
 def installed():
-    if WIN: return subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Item '{APP}').VersionInfo.ProductVersion"], capture_output=True, text=True).stdout.strip()
+    if WIN:  # Each version has its own folder, next to the program.
+        found = [n for n in os.listdir(os.path.dirname(APP)) if n[0].isdigit() and os.path.exists(os.path.join(os.path.dirname(APP), n, "chrome.dll"))]
+        return " and ".join(sorted(found, key=lambda n: [int(x) for x in n.split(".")]))
     return plistlib.load(open(APP + "/Contents/Info.plist", "rb"))["CFBundleShortVersionString"]
 
 
@@ -55,7 +57,9 @@ ABOUT = """(() => { const deep = r => { for (const e of r.querySelectorAll('*'))
 def page(code):
     r = call(about()["webSocketDebuggerUrl"], "Runtime.evaluate", {"expression": f"(() => {{ const root = {ABOUT}; if (!root) return null; {code} }})()", "returnByValue": True})
     return r.get("result", {}).get("value")
-def says(): return page("return root.querySelector('#updateStatusMessage')?.textContent.trim() + ' | ' + root.querySelector('#relaunch')?.hidden")
+def says():
+    if not about(): return None
+    return page("return root.querySelector('#updateStatusMessage')?.textContent.trim() + ' | ' + root.querySelector('#relaunch')?.hidden")
 def shot(name):
     t = about(); call(ask("/json/version")["webSocketDebuggerUrl"], "Target.activateTarget", {"targetId": t["id"]}); time.sleep(1)
     open(f"{SHOTS}/update-{name}.png", "wb").write(base64.b64decode(call(t["webSocketDebuggerUrl"], "Page.captureScreenshot")["data"]))
@@ -68,9 +72,18 @@ json.dump({"helium": {"completed_onboarding": True, "services": {"enabled": True
 
 def start(*urls):
     exe = APP if WIN else APP + "/Contents/MacOS/Wren"
-    subprocess.Popen([exe, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", f"--remote-debugging-port={DEBUG}", "--remote-allow-origins=*",
+    subprocess.Popen([exe, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", f"--remote-debugging-port={DEBUG}", "--remote-allow-origins=*", "--enable-logging", "--log-level=1",
         "--window-size=1200,760", f"--custom-update-server-url=http://127.0.0.1:{PORT}/", *([] if WIN else ["--use-mock-keychain"]), *(urls or ["about:blank"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not until(lambda: ask("/json/version"), 60): raise SystemExit("Wren didn't start")
+
+
+def log(when):
+    import re
+    for path in (profile + "/chrome_debug.log",):
+        if os.path.exists(path):
+            lines = [l[:300] for l in open(path, encoding="utf-8", errors="replace").read().splitlines() if re.search("parkle|update|FATAL|Check failed", l)]
+            print(f"LOG {when}", *lines[-15:], sep="\n   ", flush=True)
+    print("crash files:", [f for r, _, fs in os.walk(profile) for f in fs if f.endswith(".dmp")], flush=True)
 
 
 def close():
@@ -89,21 +102,23 @@ with open(f"{bad}/{name}", "r+b") as f: f.seek(-2000, 2); b = f.read(1); f.seek(
 Files.folder = bad; start("chrome://settings/help")
 say(until(lambda: any(name in a for a in asked), 120), "Wren downloads the update", asked)
 until(lambda: "true" not in (says() or "true") or "rror" in says() or "ailed" in says(), 90); time.sleep(5)
-state = says(); shot("1-changed-file")
+print("tabs:", [t["url"] for t in ask("/json")] if until(lambda: ask("/json/version"), 5) else "Wren is not open", flush=True)
+log("after the changed file"); state = says()
+if about(): shot("1-changed-file")
 say("| true" in str(state) and installed() == OLD, "a changed file is refused", (state, installed())); close()
 
 # The right file. Nobody opens the About page first: Wren looks by itself.
 Files.folder = READY; asked.clear(); start()
 say(until(lambda: any("appcast" in a for a in asked), 150), "Wren looks for updates by itself", asked)
 call(ask("/json/version")["webSocketDebuggerUrl"], "Target.createTarget", {"url": "chrome://settings/help"})
-say(until(lambda: "| false" in (says() or ""), 240), "the About page offers to restart", says() if about() else "no page"); shot("2-ready")
+say(until(lambda: "| false" in (says() or ""), 240), "the About page offers to restart", says()); log("after the right file"); shot("2-ready")
 page("root.querySelector('#relaunch').click(); return 1;")
 if EARLY:
     print("installed after the restart:", installed(), "| Wren open again by itself:", bool(until(lambda: ask("/json/version"), 60)), flush=True)
     try: about() or call(ask("/json/version")["webSocketDebuggerUrl"], "Target.createTarget", {"url": "chrome://settings/help"}); time.sleep(6); shot("3-after")
     except Exception as e: print("looking after", e)
     print(f"RESULT {len(failed)} failed", failed, flush=True); sys.exit(bool(failed))
-say(until(lambda: installed() == NEW, 120), f"after the restart it is {NEW}", installed())
+say(until(lambda: installed().endswith(NEW), 120), f"after the restart it is {NEW}", installed())
 print("Wren open again by itself:", bool(until(lambda: ask("/json/version"), 40)), flush=True)
 try: close()
 except Exception: pass

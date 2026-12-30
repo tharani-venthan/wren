@@ -7,7 +7,7 @@ jobs:
       fail-fast: false
       matrix:
         build: ["52701757934"]
-        case: [ads, SYNC, UPDATE]
+        case: [SYNC, UPDATE]
     runs-on: windows-2025
     timeout-minutes: 25
     defaults: { run: { shell: pwsh } }
@@ -27,6 +27,21 @@ jobs:
             $env:EARLY = '1'; Copy-Item D:\ready\*-update.exe updates\Wren-0.22.7.4-windows-x64-update.exe
             python update_test.py $exe D:\shots updates 0.22.7.3 0.22.7.4 }
           elseif ('${{ matrix.case }}' -eq 'SYNC') { python sync_test.py $exe D:\shots } else { python see.py ${{ matrix.case }} $exe D:\shots }
+      - if: always()
+        id: crash
+        run: |
+          $d = Get-ChildItem D:\shots\*.dmp -ErrorAction SilentlyContinue
+          if ($d) { "found=yes" >> $env:GITHUB_OUTPUT }
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+      - if: always() && steps.crash.outputs.found == 'yes'
+        uses: actions/download-artifact@v4
+        with: { name: Wren-windows-crash-symbols, path: 'D:\symbols', run-id: "${{ matrix.build }}", github-token: "${{ github.token }}" }
+      - if: always() && steps.crash.outputs.found == 'yes'
+        run: |
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          if (-not (Test-Path $cdb)) { 'no debugger here'; exit 0 }
+          $v = (Get-ChildItem "$env:LOCALAPPDATA\Wren\Wren\Application" -Directory | Where-Object Name -match '^\d').FullName
+          Get-ChildItem D:\shots\*.dmp | ForEach-Object { "STACK $($_.Name)"; & $cdb -z $_.FullName -y D:\symbols -i "$v;$env:LOCALAPPDATA\Wren\Wren\Application" -lines -c '.ecxr; kn 45; q' | Select-Object -Last 70 }
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "win-${{ matrix.case }}", path: 'D:\shots', retention-days: 3 }

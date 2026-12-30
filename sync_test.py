@@ -26,7 +26,7 @@ class Wren:
     def start(self, server, *urls):
         exe = APP if WIN else APP + "/Contents/MacOS/Wren"
         self.proc = subprocess.Popen([exe, f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check", "--window-size=1200,760",
-            f"--remote-debugging-port={self.port}", "--remote-allow-origins=*", f"--wren-sync-test-server=http://127.0.0.1:{server.port}",
+            f"--remote-debugging-port={self.port}", "--remote-allow-origins=*", "--enable-logging", "--log-level=1", f"--wren-sync-test-server=http://127.0.0.1:{server.port}",
             *([] if WIN else ["--use-mock-keychain"]), *(urls or ["about:blank"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not until(lambda: self.ask("/json/version"), 40): raise SystemExit(f"{self.name} didn't start")
 
@@ -93,6 +93,18 @@ class Wren:
         if data: open(f"{SHOTS}/sync-{self.name}-{name}.png", "wb").write(base64.b64decode(data))
 
 
+def crashes():
+    """What went wrong inside Wren, if it closed by itself."""
+    import re, shutil
+    for w in (a, b):
+        for folder, _, files in os.walk(w.profile):
+            for f in files:
+                if f == "chrome_debug.log":
+                    lines = [l for l in open(os.path.join(folder, f), encoding="utf-8", errors="replace").read().splitlines() if re.search(r":(FATAL|ERROR):|Check failed|wren_", l)]
+                    print(f"LOG {w.name}", *lines[-25:], sep="\n   ")
+                if f.endswith(".dmp"): failed.append("crash"); print("FAIL a crash file from", w.name, f, os.path.getsize(os.path.join(folder, f))); shutil.copy(os.path.join(folder, f), f"{SHOTS}/{w.name}-{f}")
+
+
 def until(what, seconds=20):
     end = time.time() + seconds
     while True:
@@ -120,6 +132,7 @@ try:
     say(not any("47613" in u or "oauth2" in u for u in a.urls()), "the Dropbox tab closed by itself", a.urls())
     a.shot("2-words"); a.click("#wordsKept")
     say(until(lambda: a.stage() == "on" and a.state().get("lastSync")), "the first device is on", a.state()); a.shot("3-on")
+    if not a.ask("/json/version"): raise SystemExit("Wren closed by itself")
 
     # What left the computer, read with a decoder that isn't Wren's.
     names = [n for n in box.files if n.endswith(".wren")]
@@ -213,5 +226,6 @@ finally:
     for w in (a, b):
         try: w.stop()
         except Exception as e: print("closing", w.name, e)
+    crashes()
 print(f"RESULT {len(failed)} failed", failed, flush=True)
 sys.exit(bool(failed))
