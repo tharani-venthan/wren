@@ -6,7 +6,7 @@ A light, battery-friendly browser for Mac, Windows and Android. These are early 
 |---|---|
 | `mac/` | Wren for Mac: Helium's build plus Wren's changes in `mac/patches/wren` and `mac/wren` |
 | `windows/` | Wren for Windows: the same, for Windows |
-| `android/` | Wren for Android, based on Ardia's app. It uses the phone's own web engine |
+| `android/` | Wren for Android. It uses the phone's own web engine |
 
 ## Making the installers
 
