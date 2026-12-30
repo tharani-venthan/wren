@@ -1266,6 +1266,62 @@ def case_quickbar():
     say(len(pages()) == n + 1, "turned off, Ctrl+T opens the new tab page", pages())
 
 
+AD_PAGE = """<!doctype html><title>Ad page</title><body style="margin:0;font:16px sans-serif">
+<p id="above">Above the ad</p>
+<ins id="box" class="adsbygoogle" style="display:block;width:728px;height:250px;background:#fc6"></ins>
+<iframe id="frame" src="https://googleads.g.doubleclick.net/pagead/ads" width="728" height="90" style="background:#6cf"></iframe>
+<p id="below">Below the ad</p>
+<script>window.loaded = []; for (const u of ['https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js']) {
+  const s = document.createElement('script'); s.src = u; s.onload = () => loaded.push('came ' + u); s.onerror = () => loaded.push('stopped ' + u); document.head.append(s); }</script>"""
+
+
+def case_ads():
+    """An ad doesn't load, and its box goes away with it."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(AD_PAGE.encode())
+        def log_message(self, *a): pass
+    server = HTTPServer(("127.0.0.1", 0), Page); threading.Thread(target=server.serve_forever, daemon=True).start()
+    prefs({**BASE, "helium.services.enabled": True, "helium.services.user_consented": True})
+    start("about:blank")
+    # The blocker reads its lists once, the first time Wren opens.
+    time.sleep(30)
+    open_tab(f"http://127.0.0.1:{server.server_port}/", 6)
+    look = """(() => { const r = id => { const e = document.getElementById(id); return e ? Math.round(e.getBoundingClientRect().height) : 0; };
+      return {box: r('box'), frame: r('frame'), gap: Math.round(document.getElementById('below').getBoundingClientRect().top - document.getElementById('above').getBoundingClientRect().bottom), loaded}; })()"""
+    seen = wait_for(lambda: js("127.0.0.1", look) or {}, lambda r: r.get("box") == 0 and len(r.get("loaded", [])) == 2, 20)
+    say(len(seen.get("loaded", [])) == 2 and all(x.startswith("stopped") for x in seen["loaded"]), "the ads don't load", seen)
+    say(seen.get("box") == 0, "the ad's box is gone", seen)
+    say(seen.get("frame") == 0, "the blocked frame is gone too", seen)
+    say(seen.get("gap", 999) < 40, "the text below moved up, with no hole left", seen)
+    shot("1-ad-page")
+
+
+def case_setupsync():
+    """Setup's last step offers other devices, and opens their page when chosen."""
+    start(None, first_run=True, switches=["--wren-sync-test-server=http://127.0.0.1:9"])
+    time.sleep(9)
+    if not find("chrome://setup"): open_tab("chrome://setup", 6)
+    js("chrome://setup", "location.href = 'chrome://setup/?step=6'; 1"); time.sleep(4)
+    say(heading() == "You're ready", "the last step", heading()); shot("1-ready")
+    press("Not now", 0.4)
+    say(press("Use Wren on my other devices too", 0.6), "it asks about other devices"); shot("2-chosen")
+    press("Start browsing", 6)
+    say(any("chrome://settings/devices" in u for u in pages()), "the devices page opens right after", pages())
+    activate("chrome://settings/devices"); time.sleep(1); shot("3-devices")
+
+
+def case_nokeys():
+    """Without the owner's Dropbox and Sentry, nothing about them shows."""
+    prefs(BASE); start("chrome://settings/help"); time.sleep(5)
+    every = """(() => { const out = []; const walk = n => { for (const e of n.querySelectorAll('*')) { if (e.offsetParent !== null || e.localName.includes('-')) out.push(e); if (e.shadowRoot) walk(e.shadowRoot); } }; walk(document); return out; })()"""
+    text = js("chrome://settings", every + ".filter(e => !e.shadowRoot && !e.children.length).map(e => e.textContent.trim()).filter(Boolean).join(' | ')") or ""
+    say("Send feedback" not in text, "no feedback form without an address", text[:300]); shot("1-about")
+    say("Sync & devices" not in text and "Sync &amp; devices" not in text, "no devices page in the menu", text[:300])
+
+
 cases = {k[5:]: v for k, v in globals().items() if k.startswith("case_")}
 proc = None
 try:
