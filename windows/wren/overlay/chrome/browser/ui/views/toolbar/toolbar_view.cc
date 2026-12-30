@@ -896,7 +896,8 @@ void ToolbarView::Init() {
         base::BindRepeating(&ToolbarView::OnShowMenuButtonChanged,
                             base::Unretained(this)));
 
-    app_menu_button_->SetVisible(show_menu_button_.GetValue());
+    app_menu_button_->SetVisible(show_menu_button_.GetValue() ||
+                                 menu_has_notice_);
   }
 
   if (media_button_) {
@@ -2587,6 +2588,13 @@ void ToolbarView::UpdateTypeAndSeverity(
   if (app_menu_control) {
     app_menu_control->SetTypeAndSeverity(type_and_severity);
   }
+  menu_has_notice_ =
+      type_and_severity.type ==
+          AppMenuIconController::IconType::kUpgradeNotification ||
+      type_and_severity.type == AppMenuIconController::IconType::kGlobalError;
+  if (app_menu_button_ && show_menu_button_.prefs()) {
+    OnShowMenuButtonChanged();
+  }
   auto* action_item = actions::ActionManager::Get().FindAction(
       kActionUpgradeDialog, BrowserActions::From(browser_)->root_action_item());
   CHECK(action_item);
@@ -2844,7 +2852,8 @@ void ToolbarView::OnShowExtensionsButtonChanged() {
 }
 
 void ToolbarView::OnShowMenuButtonChanged() {
-  app_menu_button_->SetVisible(show_menu_button_.GetValue());
+  app_menu_button_->SetVisible(show_menu_button_.GetValue() ||
+                               menu_has_notice_);
   InvalidateLayout();
 }
 

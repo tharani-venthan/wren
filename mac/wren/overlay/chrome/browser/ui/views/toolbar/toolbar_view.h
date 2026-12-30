@@ -570,6 +570,10 @@ class ToolbarView : public views::AccessiblePaneView,
 
   BooleanPrefMember show_menu_button_;
 
+  // Wren: true while the menu has something to say, such as an update being
+  // ready. The menu button is then shown even if it is normally hidden.
+  bool menu_has_notice_ = false;
+
   BooleanPrefMember show_media_button_;
 
   BooleanPrefMember location_bar_is_centered_;

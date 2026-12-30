@@ -23,6 +23,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
+#include "chrome/common/webui_url_constants.h"
 #include "components/helium_services/pref_names.h"
 #include "components/helium_services/schema.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -141,6 +142,10 @@ void OnboardingMessageHandler::RegisterMessages() {
   web_ui()->RegisterMessageCallback(
       "pinApps", base::BindRepeating(&OnboardingMessageHandler::HandlePinApps,
                                      base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
+      "openDevices",
+      base::BindRepeating(&OnboardingMessageHandler::HandleOpenDevices,
+                          base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
       "getExtensions",
       base::BindRepeating(&OnboardingMessageHandler::HandleGetExtensions,
@@ -307,6 +312,16 @@ void OnboardingMessageHandler::HandlePinApps(const base::ListValue& args) {
     chrome::AddTabAt(browser, url, model->IndexOfFirstNonPinnedTab(),
                      /*foreground=*/false, /*group=*/std::nullopt,
                      /*pinned=*/true);
+  }
+}
+
+void OnboardingMessageHandler::HandleOpenDevices(const base::ListValue& args) {
+  BrowserWindowInterface* const browser =
+      webui::GetBrowserWindowInterface(web_ui()->GetWebContents());
+  if (browser) {
+    chrome::AddTabAt(browser,
+                     GURL(chrome::kChromeUISettingsURL).Resolve("devices"),
+                     /*index=*/-1, /*foreground=*/true);
   }
 }
 

@@ -11,7 +11,7 @@
     import { bring, failed, nothingToBring, phase, picked } from "../lib/bring";
     import {
         currentPage, launching, nextPage, previousPage,
-        userChoseHeliumAsDefault,
+        userChoseHeliumAsDefault, wantsDevices,
     } from "../lib/onboarding-flow";
 
     const GROW = 1100;
@@ -62,6 +62,9 @@
         pinPickedApps();
         // Outside Wren there is no new tab to open; App.svelte says so.
         if (!import.meta.env.DEV) {
+            if ($wantsDevices) {
+                chrome.send("openDevices");
+            }
             openNewTab();
         }
     };

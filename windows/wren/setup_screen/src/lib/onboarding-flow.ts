@@ -39,5 +39,7 @@ export const moreOpen = writable<MoreSection | null>(null);
 export const launching = writable(false);
 
 export const userChoseHeliumAsDefault = writable(true);
+// "Use Wren on your other devices": opens that page when setup is done.
+export const wantsDevices = writable(false);
 export const selectedProfiles = writable(new SvelteSet<number>());
 export const previouslyImportedProfiles = writable(new SvelteSet<number>());

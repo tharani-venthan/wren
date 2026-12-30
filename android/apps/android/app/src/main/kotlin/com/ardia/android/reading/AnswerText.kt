@@ -23,12 +23,24 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import com.ardia.android.theme.MaterialType
 import com.ardia.research.ResearchAnswer
 
-fun citedText(text: String, citation: Color, onCite: ((Int) -> Unit)?): AnnotatedString = buildAnnotatedString {
+fun citedText(text: String, citation: Color, onCite: ((Int) -> Unit)?): AnnotatedString = buildAnnotatedString { appendCited(text, citation, onCite) }
+
+/** The same, with the words between ** ** in a heavier weight. A pair that is still being written stays plain. */
+fun noteText(text: String, citation: Color, onCite: ((Int) -> Unit)?): AnnotatedString = buildAnnotatedString {
+    val parts = text.split("**")
+    parts.forEachIndexed { index, part ->
+        val heavier = index % 2 == 1 && index < parts.lastIndex
+        if (heavier) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { appendCited(part, citation, onCite) } else appendCited(part, citation, onCite)
+    }
+}
+
+private fun AnnotatedString.Builder.appendCited(text: String, citation: Color, onCite: ((Int) -> Unit)?) {
     var cursor = 0
     for (run in ResearchAnswer.citationRuns(text)) {
         if (run.range.first > cursor) append(text.substring(cursor, run.range.first))

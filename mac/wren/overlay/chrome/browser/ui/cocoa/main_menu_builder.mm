@@ -582,9 +582,15 @@ NSMenuItem* BuildHelpMenu(NSApplication* nsapp,
 
   NSMenuItem* item =
       Item(IDS_HELP_MENU_MAC)
-          .submenu({})
+          .submenu({
+              Item(IDS_FEEDBACK)
+                  .command_id(IDC_FEEDBACK),
+          })
           .Build();
   // clang-format on
+
+  // Wren: the form in Settings takes ideas as well as problems.
+  item.submenu.itemArray.firstObject.title = @"Send Feedback…";
 
   nsapp.helpMenu = item.submenu;
   return item;

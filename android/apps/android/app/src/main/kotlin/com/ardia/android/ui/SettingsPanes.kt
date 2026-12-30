@@ -672,7 +672,14 @@ internal fun AboutPane(syncOffered: Boolean, open: (SettingsPane) -> Unit) {
             Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialType.bodyMedium, color = scheme.onSurfaceVariant)
         }
     }
+    UpdateGroup()
     SettingsGroup(footer = if (syncOffered) "No accounts. Your data stays on your devices and in the sync folder you choose." else "No accounts. Your data stays on this phone.") {
+        item {
+            SettingsNavRow(
+                SettingsPane.Feedback.title,
+                leading = { SettingsIconBadge(ArdiaSymbols.handWaveFill, SettingsBadgeTints.green) },
+            ) { open(SettingsPane.Feedback) }
+        }
         item {
             SettingsNavRow(
                 SettingsPane.Licenses.title,

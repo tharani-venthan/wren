@@ -8,8 +8,9 @@
     } from "../lib/browser";
     import { pickedApps } from "../lib/apps";
     import { platform } from "../lib/platform";
+    import { getBoolean } from "../lib/strings";
     import {
-        currentPage, userChoseHeliumAsDefault,
+        currentPage, userChoseHeliumAsDefault, wantsDevices,
     } from "../lib/onboarding-flow";
 
     const visible = $derived($currentPage === "Ready");
@@ -23,6 +24,8 @@
     });
     const ask = $derived(
         answered >= 0 && visible && canBeDefaultBrowser && !$isDefaultBrowser);
+
+    const canSync = getBoolean("syncAvailable");
 
     const mac = platform.is.macos;
     const shortcuts = [
@@ -73,6 +76,25 @@
                 </div>
             {/if}
 
+            {#if canSync}
+                <div>
+                    <div class="section-title">More than one device?</div>
+                    <button
+                        class="choice option"
+                        class:selected={$wantsDevices}
+                        role="checkbox"
+                        aria-checked={$wantsDevices}
+                        onclick={() => ($wantsDevices = !$wantsDevices)}
+                    >
+                        <span class="tick" aria-hidden="true"></span>
+                        <span class="words">
+                            <b>Use Wren on my other devices too</b>
+                            <span>Bookmarks and pinned tabs, the same everywhere, through your own Dropbox. It opens right after this.</span>
+                        </span>
+                    </button>
+                </div>
+            {/if}
+
             <div>
                 <div class="section-title">Three keys worth knowing</div>
                 <ul>
@@ -95,6 +117,28 @@
 </div>
 
 <style>
+    .tick {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 18px;
+        height: 18px;
+        border-radius: 6px;
+        box-shadow: inset 0 0 0 1.5px var(--tertiary);
+    }
+    .selected .tick {
+        background: var(--helium-blue);
+        box-shadow: none;
+    }
+    .selected .tick::after {
+        content: "";
+        width: 8px;
+        height: 4px;
+        margin-top: -2px;
+        border: solid #fff;
+        border-width: 0 0 2px 2px;
+        transform: rotate(-45deg);
+    }
     ul {
         list-style: none;
         margin: 0;

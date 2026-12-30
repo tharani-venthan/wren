@@ -57,13 +57,14 @@ internal class WebViewPageClient(private val page: WebViewPage) : WebViewClient(
         if (!isMainFrame) page.noteRequest(uri.scheme, uri.host)
         val filter = page.engine.filterFor(page.isPrivate) ?: return null
         val requestUrl = uri.toString()
+        val accept = request.requestHeaders?.get("Accept")
         val blocked = try {
-            filter.blocks(requestUrl, if (isMainFrame) requestUrl else page.filterPageUrl, isMainFrame, request.requestHeaders?.get("Accept"))
+            filter.blocks(requestUrl, if (isMainFrame) requestUrl else page.filterPageUrl, isMainFrame, accept)
         } catch (error: RuntimeException) {
             false
         }
         if (!blocked) return null
-        page.countBlocked()
+        page.countBlocked(requestUrl, accept)
         return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
     }
 

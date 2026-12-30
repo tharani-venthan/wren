@@ -171,10 +171,11 @@ class BrowseForMe(
         val body = ResearchAnswer.blocks(answer).mapNotNull { block ->
             val line = when (block) {
                 is ResearchAnswer.Block.Bullet -> "• ${block.text}"
+                is ResearchAnswer.Block.Heading -> "\n${block.text}"
                 else -> block.text
-            }.trim()
-            line.takeIf { it.isNotEmpty() }
-        }.joinToString("\n")
+            }.trimEnd()
+            line.takeIf { it.isNotBlank() }
+        }.joinToString("\n").trim()
         val cited = ResearchAnswer.citations(answer).mapNotNull(::source)
         val list = cited.joinToString("\n") { "[${it.id}] ${cleanLink(it.url)}" }
         return listOf(query, body, list).filter { it.isNotBlank() }.joinToString("\n\n")
@@ -357,7 +358,7 @@ class BrowseForMe(
         const val UNREACHABLE = "Couldn’t reach the web. Check your connection and try again."
         const val CLOUD_EMPTY = "ChatGPT didn’t answer."
         const val CLOUD_FAILED = "ChatGPT couldn’t answer."
-        const val EXCERPTS_NOTE = "Here are the closest lines from each page."
+        const val EXCERPTS_NOTE = "These lines are copied from the pages. No AI wrote them."
         const val TRY_AGAIN = "Try again."
     }
 }

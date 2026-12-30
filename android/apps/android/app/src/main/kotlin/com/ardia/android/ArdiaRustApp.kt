@@ -48,6 +48,9 @@ class ArdiaRustApp : Application(), SyncOwner {
     // Wren does not offer sync with a computer: this stays null, and every screen hides sync while it is null.
     private val syncState = MutableStateFlow<AndroidSync?>(null)
     val sync: StateFlow<AndroidSync?> = syncState.asStateFlow()
+    private val devicesState = MutableStateFlow<com.ardia.android.devices.Devices?>(null)
+    /** Syncing with the person's other devices. Null until Wren is open, and while it isn't offered. */
+    internal val devices: StateFlow<com.ardia.android.devices.Devices?> = devicesState.asStateFlow()
     private val settledState = MutableStateFlow(false)
     val settled: StateFlow<Boolean> = settledState.asStateFlow()
     internal val pendingIntent = MutableStateFlow<Intent?>(null)
@@ -68,6 +71,7 @@ class ArdiaRustApp : Application(), SyncOwner {
 
     override fun onCreate() {
         super.onCreate()
+        com.ardia.android.support.CrashReports.install(this)
         com.ardia.logins.NativeLogins.install(this)
         FaviconCache.install(this)
         com.ardia.browser.SystemTrust.watch(this)
@@ -142,6 +146,13 @@ class ArdiaRustApp : Application(), SyncOwner {
         SystemEntryPoints.watch(this, store, scope)
         scope.launch(Dispatchers.Default) { dropUnlistedIcons(browser) }
         scope.launch { store.maintain() }
+        if (com.ardia.android.devices.Dropbox.isAvailable && devicesState.value == null) {
+            devicesState.value = com.ardia.android.devices.Devices(this, store).also { it.start() }
+        }
+        scope.launch {
+            val update = com.ardia.android.support.AppUpdates.checkQuietly(this@ArdiaRustApp) ?: return@launch
+            browser.notice("Wren ${update.version} is out. Get it in Settings.")
+        }
         browser.runAutoArchive()
         browser.engine.prepareNewWebView()
     }

@@ -17,6 +17,7 @@
 #include "chrome/browser/ui/views/frame/browser_frame_view_win.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/windows_caption_button.h"
+#include "chrome/browser/upgrade_detector/upgrade_detector.h"
 #include "chrome/browser/win/titlebar_config.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/grit/branded_strings.h"
@@ -134,9 +135,14 @@ void BrowserCaptionButtonContainer::ShowWrenMenu() {
   wren_more_model_->AddItemWithStringId(IDC_DEV_TOOLS, IDS_DEV_TOOLS);
   wren_more_model_->AddItemWithStringId(IDC_TASK_MANAGER, IDS_TASK_MANAGER);
   wren_more_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+  wren_more_model_->AddItem(IDC_FEEDBACK, u"Send &feedback");
   wren_more_model_->AddItemWithStringId(IDC_ABOUT, IDS_ABOUT);
 
   wren_menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
+  if (UpgradeDetector::GetInstance()->notify_upgrade()) {
+    wren_menu_model_->AddItem(IDC_UPGRADE_DIALOG, u"&Relaunch to update");
+    wren_menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+  }
   wren_menu_model_->AddItemWithStringId(IDC_NEW_TAB, IDS_NEW_TAB);
   wren_menu_model_->AddItemWithStringId(IDC_NEW_WINDOW, IDS_NEW_WINDOW);
   wren_menu_model_->AddItemWithStringId(IDC_NEW_INCOGNITO_WINDOW,

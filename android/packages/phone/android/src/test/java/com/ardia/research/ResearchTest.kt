@@ -110,6 +110,30 @@ class ResearchTest {
     }
 
     @Test
+    fun aNoteStartsWithTheAnswerAndGivesEverySectionAnEmoji() {
+        val note = ResearchNote.of("Get the **Encore** [1].\n## ☕ Why this one\n- **Even** grounds [1]\n- Easy to fix [2]\n## Price\n- About $150 [2]\n## Nothing special\nPlain words.\n")
+        assertEquals(listOf(ResearchNote.Line("Get the **Encore** [1].", false)), note.lead)
+        assertEquals(listOf("☕", "💰", ResearchNote.DEFAULT_EMOJI), note.sections.map { it.emoji })
+        assertEquals(listOf("Why this one", "Price", "Nothing special"), note.sections.map { it.title })
+        assertEquals(ResearchNote.Line("**Even** grounds [1]", true), note.sections[0].lines[0])
+        assertEquals(ResearchNote.Line("Plain words.", false), note.sections[2].lines[0])
+    }
+
+    @Test
+    fun onlyRealEmojiAreTakenOffATitle() {
+        assertEquals(ResearchNote.Heading("⚠️", "Watch out"), ResearchNote.heading("⚠️ Watch out"))
+        assertEquals(ResearchNote.Heading("👩‍🍳", "Cooking"), ResearchNote.heading("**👩‍🍳 Cooking**"))
+        assertEquals(ResearchNote.Heading(null, "2024 results"), ResearchNote.heading("2024 results"))
+        assertEquals(ResearchNote.Heading(null, "€ prices"), ResearchNote.heading("€ prices"))
+        assertEquals(ResearchNote.Heading(null, "Größe"), ResearchNote.heading("Größe"))
+    }
+
+    @Test
+    fun emojiAreNotReadOutLoud() {
+        assertEquals("Price.", SpokenAnswer.text("## 💰 Price"))
+    }
+
+    @Test
     fun adjacentCitationsFormOneRun() {
         assertEquals(listOf(listOf(2, 3, 5), listOf(4)), ResearchAnswer.citationRuns("Tall [2][3, 5]. Old [4].").map { it.numbers })
     }

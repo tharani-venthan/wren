@@ -26,6 +26,14 @@ object LocalBookmarks {
         if (kept.any { it.id == id }) bookmarks.replaceSpace(null, kept.filterNot { it.id == id })
     }
 
+    /** Takes in what the person's other devices changed. [change] gets what is here now and gives what should be, or null to leave it. Returns what is here after that. */
+    internal suspend fun exchange(bookmarks: Bookmarks, change: (List<Bookmark>) -> List<Bookmark>?): List<Bookmark> = changing.withLock {
+        val kept = all(bookmarks)
+        val wanted = change(kept) ?: return@withLock kept
+        bookmarks.replaceSpace(null, wanted)
+        all(bookmarks)
+    }
+
     private suspend fun all(bookmarks: Bookmarks): List<Bookmark> {
         val found = ArrayList<Bookmark>()
         val folders = ArrayDeque<String?>(listOf(null))

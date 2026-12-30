@@ -1,0 +1,15 @@
+# Copyright 2025 The Helium Authors
+# You can use, redistribute, and/or modify this source code under
+# the terms of the GPL-3.0 license that can be found in the LICENSE file.
+
+declare_args() {
+  # Update via Sparkle.
+  enable_sparkle = is_mac
+
+  # EdDSA public key that updates are signed with.
+  # The secret half is not in this repository.
+  sparkle_ed_key = "EZU3jEETCvRAexcLj+ZjFTL1AMpa/wKR/KRQLPdC3eU="
+
+  # Seconds between update checks (at least 3600).
+  sparkle_check_interval = 3600
+}

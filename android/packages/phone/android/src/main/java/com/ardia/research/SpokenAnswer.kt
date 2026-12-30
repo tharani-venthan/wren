@@ -39,7 +39,8 @@ object SpokenAnswer {
         val line = trimmedSpaces(rawLine)
         if (line.isEmpty()) return null
         val parsed = ResearchAnswer.blocks(withoutListNumber(line)).firstOrNull() ?: return null
-        return inline(parsed.text).ifEmpty { null }
+        val text = if (parsed is ResearchAnswer.Block.Heading) ResearchNote.heading(parsed.text).title else parsed.text
+        return inline(text).ifEmpty { null }
     }
 
     internal fun withoutListNumber(line: String): String {

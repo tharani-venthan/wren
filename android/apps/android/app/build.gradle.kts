@@ -174,6 +174,7 @@ val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
             "research/ResearchSearch.kt",
             "research/ResearchDigest.kt",
             "research/ResearchAnswer.kt",
+            "research/ResearchNote.kt",
             "research/PageSummaryDigest.kt",
             "phone/HostTrips.kt",
             "phone/OnDeviceWriter.kt",
@@ -383,7 +384,8 @@ android {
         }
     }
     signingConfigs {
-        // A throwaway key with the public debug passwords, so test builds install over each other. Replace it before a public release.
+        // A throwaway key with the public debug passwords, so test builds install over each other. What people download is
+        // signed again with Wren's own key, which is kept off GitHub: see release/draft.sh.
         create("wrenTest") {
             storeFile = rootDir.resolve("wren-test.keystore")
             storePassword = "android"
@@ -477,5 +479,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.mlkit:genai-prompt:1.0.0")
     testImplementation("net.java.dev.jna:jna:5.19.1")
+    testImplementation("org.json:json:20250517")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

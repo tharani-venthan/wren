@@ -75,7 +75,8 @@ jobs:
           Set-Location D:\wren
           python package.py --cpu-arch 64bit --output-dir D:\ready
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Remove-Item D:\ready\*-mini.exe
+          # What Wren downloads to update itself; people use the setup file.
+          Get-ChildItem D:\ready\*-mini.exe | Rename-Item -NewName { $_.Name -replace '-mini\.exe$', '-update.exe' }
           Get-ChildItem D:\ready -File | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)" } | Set-Content D:\ready\sha256.txt
           Get-ChildItem D:\ready
       # Kept even if the check after it fails, so the build isn't lost.
@@ -86,6 +87,18 @@ jobs:
           path: D:\ready
           compression-level: 0
           retention-days: 14
+      # Turns the numbers in a crash report back into the names of functions.
+      - if: steps.build.outputs.status == 'finished'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wren-windows-crash-symbols
+          path: |
+            D:\wren\build\src\out\Default\chrome.dll.pdb
+            D:\wren\build\src\out\Default\chrome.exe.pdb
+            D:\wren\build\src\out\Default\chrome_elf.dll.pdb
+          compression-level: 6
+          retention-days: 90
       - if: failure() && (steps.build.outputs.status == 'finished' || steps.build.outcome == 'failure')
         run: windows/ci/stage.ps1 save
       - if: failure() && (steps.build.outputs.status == 'finished' || steps.build.outcome == 'failure')

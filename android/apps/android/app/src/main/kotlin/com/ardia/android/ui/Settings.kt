@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 internal enum class SettingsPane(val title: String) {
     Root("Settings"),
     Sync("Sync With Computer"),
+    Devices("Sync & Devices"),
     General("General"),
     Passwords(PasswordsWords.title),
     Tabs("Tabs"),
@@ -59,6 +60,7 @@ internal enum class SettingsPane(val title: String) {
     PinchToSummarize("Pinch to Summarize"),
     ClearData("Clear Browsing Data"),
     About("About Wren"),
+    Feedback("Send Feedback"),
     Licenses("Open Source Licenses"),
     AppIcon(AppIconWords.title),
     Debug(DesignGalleryWords.debug),
@@ -203,6 +205,7 @@ private fun SettingsDestination(
     ) {
         when (pane) {
             SettingsPane.Sync -> sync?.let { Column(Modifier.fillMaxWidth()) { SyncSettingsPage(it) } }
+            SettingsPane.Devices -> DevicesPane(browser)
             SettingsPane.General -> GeneralPane(browser, push)
             SettingsPane.Passwords -> PasswordsPane(syncOffered = sync != null, openSync = { push(SettingsPane.Sync) })
             SettingsPane.Tabs -> TabsPane(browser)
@@ -228,6 +231,7 @@ private fun SettingsDestination(
             SettingsPane.PinchToSummarize -> PinchToSummarizePane(browser)
             SettingsPane.ClearData -> ClearDataPane(browser, syncOffered = sync != null, done = pop)
             SettingsPane.About -> AboutPane(syncOffered = sync != null, open = push)
+            SettingsPane.Feedback -> FeedbackPane(tell = browser::notice, done = pop)
             SettingsPane.Licenses -> LicensesPane(browser)
             SettingsPane.AppIcon -> AppIconPane(browser)
             SettingsPane.Debug -> DebugPane(push)

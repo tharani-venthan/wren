@@ -1,0 +1,212 @@
+/* Copyright 2026 The Chromium Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #import=chrome://resources/cr_elements/cr_hidden_style_lit.css.js
+ * #import=chrome://resources/cr_elements/cr_icons_lit.css.js
+ * #import=chrome://resources/cr_elements/cr_nav_menu_item_style_lit.css.js
+ * #import=chrome://resources/cr_elements/cr_shared_vars.css.js
+ * #import=../settings_vars.css.js
+ * #include=cr-hidden-style-lit cr-icons-lit cr-nav-menu-item-style-lit
+ * #css_wrapper_metadata_end */
+
+:host {
+  box-sizing: border-box;
+  display: block;
+  padding-bottom: 5px; /* Prevents focus outlines from being cropped. */
+  padding-top: 8px;
+}
+
+:host-context([settings-refresh-2026]) .cr-nav-menu-item {
+  --cr-nav-menu-item-content-height: 20px;
+  border-radius: 100px;
+  line-height: var(--cr-nav-menu-item-content-height);
+  padding-block: 14px;
+  padding-inline-end: 24px;
+  padding-inline-start: 16px;
+
+  /* Colors */
+  --cr-nav-menu-item-background-color-selected: var(--color-settings-nav-menu-item-background);
+  --cr-nav-menu-item-color: var(--color-settings-nav-menu-item-foreground);
+  --cr-nav-menu-item-color-selected: var(--color-settings-nav-menu-item-foreground-selected);
+  --cr-nav-menu-item-icon-color: var(--color-settings-nav-menu-item-icon);
+  --cr-nav-menu-item-icon-color-selected: var(--color-settings-nav-menu-item-foreground-selected);
+}
+
+:host-context([settings-refresh-2026]) .cr-nav-menu-item:focus {
+  border-radius: 100px;
+}
+
+:host-context([settings-refresh-2026]) .cr-nav-menu-item:focus:not(:focus-visible) {
+  outline: none;
+}
+
+:host-context([settings-refresh-2026]) .cr-nav-menu-item cr-icon {
+  height: var(--cr-nav-menu-item-content-height);
+  width: var(--cr-nav-menu-item-content-height);
+  margin-inline-end: 16px;
+}
+
+:host * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+#menu {
+  color: var(--google-grey-700);
+  display: flex;
+  flex-direction: column;
+  min-width: fit-content;
+}
+
+:host-context([settings-refresh-2026]) #menu {
+  min-width: initial;
+}
+
+#extensionsLink > .cr-icon {
+  height: var(--cr-icon-size);
+  margin-inline-end: 14px;  /* 16px - 2px from margin for outline. */
+  width: var(--cr-icon-size);
+}
+
+.menu-separator {
+  /* Per bettes@, this is different from the other separator lines. */
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  margin-bottom: 8px;
+  margin-top: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  #menu {
+    color: var(--cr-primary-text-color);
+  }
+
+  .menu-separator {
+    border-bottom: var(--cr-separator-line);  /* override */
+  }
+}
+
+.menu-label {
+  pointer-events: none;
+}
+
+:host-context([settings-refresh-2026]) .menu-label {
+  opacity: 1;
+  transition: opacity var(--settings-menu-label-fade-collapse-time) ease
+      var(--settings-menu-width-collapse-time);
+  white-space: nowrap;
+  will-change: opacity;
+}
+
+:host-context([settings-refresh-2026]):host([collapsed]) .menu-label {
+  transition-delay: 0ms;
+  opacity: 0;
+}
+
+/* Wren: each section has its own icon colour, as in Vivaldi's settings. */
+#people,
+:host-context([settings-refresh-2026]) #people {
+  --cr-nav-menu-item-icon-color: #e8a33b;
+  --cr-nav-menu-item-icon-color-hover: #e8a33b;
+  --cr-nav-menu-item-icon-color-selected: #e8a33b;
+}
+
+#appearance,
+:host-context([settings-refresh-2026]) #appearance {
+  --cr-nav-menu-item-icon-color: #ec7a3c;
+  --cr-nav-menu-item-icon-color-hover: #ec7a3c;
+  --cr-nav-menu-item-icon-color-selected: #ec7a3c;
+}
+
+#devices,
+:host-context([settings-refresh-2026]) #devices {
+  --cr-nav-menu-item-icon-color: #2fa58a;
+  --cr-nav-menu-item-icon-color-hover: #2fa58a;
+  --cr-nav-menu-item-icon-color-selected: #2fa58a;
+}
+
+#privacy,
+:host-context([settings-refresh-2026]) #privacy {
+  --cr-nav-menu-item-icon-color: #4c8df6;
+  --cr-nav-menu-item-icon-color-hover: #4c8df6;
+  --cr-nav-menu-item-icon-color-selected: #4c8df6;
+}
+
+#performance,
+:host-context([settings-refresh-2026]) #performance {
+  --cr-nav-menu-item-icon-color: #36b3c9;
+  --cr-nav-menu-item-icon-color-hover: #36b3c9;
+  --cr-nav-menu-item-icon-color-selected: #36b3c9;
+}
+
+#search,
+:host-context([settings-refresh-2026]) #search {
+  --cr-nav-menu-item-icon-color: #37b88a;
+  --cr-nav-menu-item-icon-color-hover: #37b88a;
+  --cr-nav-menu-item-icon-color-selected: #37b88a;
+}
+
+#defaultBrowser,
+:host-context([settings-refresh-2026]) #defaultBrowser {
+  --cr-nav-menu-item-icon-color: #5aa95a;
+  --cr-nav-menu-item-icon-color-hover: #5aa95a;
+  --cr-nav-menu-item-icon-color-selected: #5aa95a;
+}
+
+#onStartup,
+:host-context([settings-refresh-2026]) #onStartup {
+  --cr-nav-menu-item-icon-color: #e25c5c;
+  --cr-nav-menu-item-icon-color-hover: #e25c5c;
+  --cr-nav-menu-item-icon-color-selected: #e25c5c;
+}
+
+#languages,
+:host-context([settings-refresh-2026]) #languages {
+  --cr-nav-menu-item-icon-color: #a36bd8;
+  --cr-nav-menu-item-icon-color-hover: #a36bd8;
+  --cr-nav-menu-item-icon-color-selected: #a36bd8;
+}
+
+#downloads,
+:host-context([settings-refresh-2026]) #downloads {
+  --cr-nav-menu-item-icon-color: #3f8ff0;
+  --cr-nav-menu-item-icon-color-hover: #3f8ff0;
+  --cr-nav-menu-item-icon-color-selected: #3f8ff0;
+}
+
+#accessibility,
+:host-context([settings-refresh-2026]) #accessibility {
+  --cr-nav-menu-item-icon-color: #7d74ee;
+  --cr-nav-menu-item-icon-color-hover: #7d74ee;
+  --cr-nav-menu-item-icon-color-selected: #7d74ee;
+}
+
+#system,
+:host-context([settings-refresh-2026]) #system {
+  --cr-nav-menu-item-icon-color: #8f8f96;
+  --cr-nav-menu-item-icon-color-hover: #8f8f96;
+  --cr-nav-menu-item-icon-color-selected: #8f8f96;
+}
+
+#reset,
+:host-context([settings-refresh-2026]) #reset {
+  --cr-nav-menu-item-icon-color: #e25c5c;
+  --cr-nav-menu-item-icon-color-hover: #e25c5c;
+  --cr-nav-menu-item-icon-color-selected: #e25c5c;
+}
+
+#extensionsLink,
+:host-context([settings-refresh-2026]) #extensionsLink {
+  --cr-nav-menu-item-icon-color: #d8a23a;
+  --cr-nav-menu-item-icon-color-hover: #d8a23a;
+  --cr-nav-menu-item-icon-color-selected: #d8a23a;
+}
+
+#about-menu,
+:host-context([settings-refresh-2026]) #about-menu {
+  --cr-nav-menu-item-icon-color: #8f8f96;
+  --cr-nav-menu-item-icon-color-hover: #8f8f96;
+  --cr-nav-menu-item-icon-color-selected: #8f8f96;
+}
+

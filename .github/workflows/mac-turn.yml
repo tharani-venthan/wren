@@ -82,6 +82,14 @@ jobs:
           path: ready
           compression-level: 0
           retention-days: 14
+      # Turns the numbers in a crash report back into the names of functions.
+      - if: steps.build.outputs.status == 'finished'
+        continue-on-error: true
+        run: mkdir -p "$RUNNER_TEMP/symbols" && cd mac/build/src/out/Default && ls -d *.dSYM && tar -cf - Wren*.dSYM | zstd -q -9 -T0 -o "$RUNNER_TEMP/symbols/Wren-mac-symbols.tar.zst"
+      - if: steps.build.outputs.status == 'finished'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with: { name: Wren-mac-crash-symbols, path: "${{ runner.temp }}/symbols", compression-level: 0, retention-days: 90 }
       # Kept so that the next fix can carry on from here instead of from nothing.
       - if: always() && (steps.build.outputs.status == 'finished' || steps.build.outcome == 'failure')
         continue-on-error: true
