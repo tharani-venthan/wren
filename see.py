@@ -1319,15 +1319,20 @@ def case_setupsync():
     press("Start browsing", 6)
     say(any("chrome://settings/devices" in u for u in pages()), "the devices page opens right after", pages())
     activate("chrome://settings/devices"); time.sleep(1); shot("3-devices")
+    edges = js("chrome://settings/devices", """(() => { const find = r => { for (const e of r.querySelectorAll('*')) { if (e.localName === 'wren-devices-page') return e; if (e.shadowRoot) { const f = find(e.shadowRoot); if (f) return f; } } }; const b = find(document)?.getBoundingClientRect(); return b && [Math.round(b.left), Math.round(b.width), innerWidth]; })()""")
+    say(edges and edges[1] <= 760 and edges[0] > 20, "the devices page has the same column as the others", edges)
 
 
 def case_nokeys():
     """Without the owner's Dropbox and Sentry, nothing about them shows."""
-    prefs(BASE); start("chrome://settings/help"); time.sleep(5)
-    every = """(() => { const out = []; const walk = n => { for (const e of n.querySelectorAll('*')) { if (e.offsetParent !== null || e.localName.includes('-')) out.push(e); if (e.shadowRoot) walk(e.shadowRoot); } }; walk(document); return out; })()"""
-    text = js("chrome://settings", every + ".filter(e => !e.shadowRoot && !e.children.length).map(e => e.textContent.trim()).filter(Boolean).join(' | ')") or ""
-    say("Send feedback" not in text, "no feedback form without an address", text[:300]); shot("1-about")
-    say("Sync & devices" not in text and "Sync &amp; devices" not in text, "no devices page in the menu", text[:300])
+    prefs({**BASE, "helium.services.enabled": True, "helium.services.user_consented": True}); start("about:blank")
+    every = """(() => { const out = []; const walk = n => { for (const e of n.querySelectorAll('*')) { if (e.getClientRects().length && !e.shadowRoot && !e.children.length) out.push(e.textContent.trim()); if (e.shadowRoot) walk(e.shadowRoot); } }; walk(document); return out.filter(Boolean).join(' | '); })()"""
+    open_tab("chrome://settings/help", 4); text = js("chrome://settings/help", every) or ""
+    say("About Wren" in text and "Version" in text, "the About page is really there", text[:200])
+    say("Send feedback" not in text, "no feedback form without an address", text[-300:]); shot("1-about")
+    say("Sync & devices" not in text, "no devices page in the menu", text[:300])
+    open_tab("chrome://settings/privacy/services", 4); text = js("chrome://settings/privacy/services", every) or ""
+    say(len(text) > 200 and "rash report" not in text, "no crash report switch without an address", text[:500]); shot("2-services")
 
 
 cases = {k[5:]: v for k, v in globals().items() if k.startswith("case_")}
