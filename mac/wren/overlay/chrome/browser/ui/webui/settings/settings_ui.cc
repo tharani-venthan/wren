@@ -132,6 +132,7 @@
 #include "components/contextual_tasks/public/features.h"
 #include "components/contextual_tasks/public/prefs.h"
 #include "components/favicon_base/favicon_url_parser.h"
+#include "components/helium_services/wren_addresses.h"
 #include "components/history/core/browser/features.h"
 #include "components/metrics/metrics_reporting_choice_service.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
@@ -303,6 +304,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   html_source->AddBoolean(
       "wrenSyncAvailable",
       wren_sync::Dropbox::IsAvailable() && !profile->IsOffTheRecord());
+  // Feedback and crash reports are offered once they have somewhere to go.
+  html_source->AddBoolean("wrenReportsAvailable", wren::HasSentry());
   AddSettingsPageUIHandler(std::make_unique<HatsHandler>());
 
 #if BUILDFLAG(IS_WIN)

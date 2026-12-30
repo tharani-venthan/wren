@@ -85,13 +85,13 @@ void ReadFolder(const BookmarkNode& folder,
                 const std::string& folder_id,
                 const Items& state,
                 LocalItems& found) {
-  std::vector<std::optional<double>> known;
+  std::vector<KnownPlace> known;
   for (const auto& child : folder.children()) {
-    const Item* item =
-        FindAlive(state, child->uuid().AsLowercaseString());
-    known.push_back(item && Field(*item, kParent) == folder_id
-                        ? std::optional(item->order)
-                        : std::nullopt);
+    const std::string id = child->uuid().AsLowercaseString();
+    const Item* item = FindAlive(state, id);
+    known.push_back({id, item && Field(*item, kParent) == folder_id
+                             ? std::optional(item->order)
+                             : std::nullopt});
   }
   const std::vector<double> places = PlacesFor(known);
   for (size_t i = 0; i < folder.children().size(); ++i) {
@@ -224,10 +224,10 @@ std::optional<LocalItems> ReadPins(const helium_pins::HeliumPinsService& pins,
   if (!list) {
     return std::nullopt;
   }
-  std::vector<std::optional<double>> known;
+  std::vector<KnownPlace> known;
   for (const auto& [id, url] : *list) {
     const Item* item = FindAlive(state, id);
-    known.push_back(item ? std::optional(item->order) : std::nullopt);
+    known.push_back({id, item ? std::optional(item->order) : std::nullopt});
   }
   const std::vector<double> places = PlacesFor(known);
   LocalItems found;
@@ -286,7 +286,6 @@ base::span<const char* const> SyncedSettings() {
       "wren.new_tab.quick_bar",
       prefs::kHeliumLayout,
       prefs::kHeliumRoundedFrame,
-      prefs::kHeliumUiDensity,
       prefs::kTabCyclingMRU,
       bookmarks::prefs::kShowBookmarkBar,
   };
@@ -299,7 +298,8 @@ LocalItems ReadSettings(const PrefService& prefs, const Items& state) {
       ThemeVersion(prefs.GetString(wren_theme::kVersions), /*dark=*/false);
   for (const char* name : SyncedSettings()) {
     const Item* known = FindAlive(state, name);
-    if (version.contains(name)) {
+    // Asking for a setting that this profile doesn't have closes the browser.
+    if (version.contains(name) || !prefs.FindPreference(name)) {
       if (known) {
         found[name] = *known;
       }
@@ -351,7 +351,7 @@ void WriteSettings(PrefService& prefs, const Items& state, bool dark) {
       continue;
     }
     auto it = state.find(name);
-    if (it == state.end()) {
+    if (it == state.end() || !prefs.FindPreference(name)) {
       continue;
     }
     if (it->second.deleted) {

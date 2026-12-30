@@ -22,6 +22,7 @@
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/dom_distiller/core/dom_distiller_features.h"
+#include "components/helium_services/wren_addresses.h"
 #include "components/strings/grit/components_strings.h"
 #include "ui/base/accelerators/platform_accelerator_cocoa.h"
 #import "ui/base/cocoa/macos27_sdk.h"
@@ -591,6 +592,7 @@ NSMenuItem* BuildHelpMenu(NSApplication* nsapp,
 
   // Wren: the form in Settings takes ideas as well as problems.
   item.submenu.itemArray.firstObject.title = @"Send Feedback…";
+  item.submenu.itemArray.firstObject.hidden = !wren::HasSentry();
 
   nsapp.helpMenu = item.submenu;
   return item;

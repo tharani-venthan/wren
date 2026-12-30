@@ -39,6 +39,17 @@ class SyncRulesTest {
     }
 
     @Test
+    fun aNewOrderDoesNotBringBackWhatWasRemoved() {
+        val state = mapOf("x" to page("bar", "t", "u", time = 10))
+        val removed = SyncRules.noteLocalChanges(state, emptyMap(), 20, "other")
+        val moved = SyncRules.noteLocalChanges(state, mapOf("x" to state.getValue("x").copy(order = 5.0)), 30, "me")
+        assertEquals(5.0, moved.getValue("x").order)
+        assertEquals(11L, moved.getValue("x").time)
+        assertTrue(SyncRules.merge(moved, removed).getValue("x").deleted)
+        assertTrue(SyncRules.merge(removed, moved).getValue("x").deleted)
+    }
+
+    @Test
     fun joiningKeepsBothAndFindsTwins() {
         val theirs = mapOf("f1" to folder("bar", "Work"), "b1" to page("f1", "Site", "https://a/"))
         val mine = mapOf("f2" to folder("bar", "Work"), "b2" to page("f2", "Site", "https://a/"), "b3" to page("f2", "Mine", "https://b/"))

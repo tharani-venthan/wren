@@ -92,6 +92,7 @@ export function getHtml(this: SettingsAboutPageElement) {
       ?hidden="${!this.isManaged_}"></cr-link-row>
 </settings-section>
 
+${this.reportsAvailable_ ? html`
 <settings-section id="feedback" page-title="Send feedback">
   ${this.feedbackSent_ ? html`
     <div class="cr-row first feedback-done" role="status">
@@ -139,6 +140,7 @@ export function getHtml(this: SettingsAboutPageElement) {
     </div>
   `}
 </settings-section>
+` : ''}
 
 <settings-section>
   <div class="info-sections">

@@ -68,7 +68,8 @@ ${this.showResetProfileBanner_ ? html`
   ${this.routes_.WREN_DEVICES ? html`
     <div slot="view" id="devices">
       ${this.renderPlugin_(this.routes_.WREN_DEVICES) ? html`
-        <wren-devices-page></wren-devices-page>
+        <wren-devices-page class="cr-centered-card-container">
+        </wren-devices-page>
       ` : ''}
     </div>
   ` : ''}

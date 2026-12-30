@@ -128,6 +128,7 @@
 #include "components/feature_engagement/public/event_constants.h"
 #include "components/feature_engagement/public/feature_constants.h"
 #include "components/helium_services/schema.h"
+#include "components/helium_services/wren_addresses.h"
 #include "components/lens/lens_features.h"
 #include "components/omnibox/browser/vector_icons.h"
 #include "components/password_manager/content/common/web_ui_constants.h"
@@ -812,10 +813,12 @@ void HelpMenuModel::Build(BrowserWindowInterface* browser) {
         features::IsRoundedIconsEnabled() ? kHelpCustomIcon : kHelpMenuOldIcon);
   }
   // Wren: opens the form in Settings, under About.
-  AddItem(IDC_FEEDBACK, u"Send &feedback");
-  SetCommandIcon(
-      this, IDC_FEEDBACK,
-      features::IsRoundedIconsEnabled() ? kFeedbackIcon : kReportOldIcon);
+  if (wren::HasSentry()) {
+    AddItem(IDC_FEEDBACK, u"Send &feedback");
+    SetCommandIcon(
+        this, IDC_FEEDBACK,
+        features::IsRoundedIconsEnabled() ? kFeedbackIcon : kReportOldIcon);
+  }
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   if (chrome::CanShowFeedback(browser->GetProfile())) {
     AddItemWithStringIdAndVectorIcon(

@@ -124,6 +124,7 @@
 #include "components/bookmarks/common/bookmark_bar_visibility_state.h"
 #include "components/bookmarks/common/bookmark_pref_names.h"
 #include "components/dom_distiller/core/dom_distiller_features.h"
+#include "components/helium_services/wren_addresses.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/lens/buildflags.h"
 #include "components/password_manager/core/browser/manage_passwords_referrer.h"
@@ -2633,10 +2634,12 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
 
   // Show various bits of UI
   command_updater_->UpdateCommandEnabled(IDC_DEVELOPER_MENU, show_main_ui);
+  // Wren: feedback needs somewhere to go.
   command_updater_->UpdateCommandEnabled(
       IDC_FEEDBACK,
-      show_main_ui ||
-          browser_->GetType() == BrowserWindowInterface::Type::TYPE_DEVTOOLS);
+      wren::HasSentry() &&
+          (show_main_ui || browser_->GetType() ==
+                               BrowserWindowInterface::Type::TYPE_DEVTOOLS));
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   command_updater_->UpdateCommandEnabled(IDC_REPORT_UNSAFE_SITE, show_main_ui);
 #endif

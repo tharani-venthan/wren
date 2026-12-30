@@ -116,6 +116,9 @@ export class SettingsAboutPageElement extends SettingsAboutPageElementBase
     status: UpdateStatus.DISABLED,
   };
   protected accessor isManaged_: boolean = loadTimeData.getBoolean('isManaged');
+  /** Wren: whether feedback has somewhere to go. */
+  protected readonly reportsAvailable_: boolean =
+      loadTimeData.getBoolean('wrenReportsAvailable');
   protected accessor managedByIcon_: string =
       loadTimeData.getString('managedByIcon');
 

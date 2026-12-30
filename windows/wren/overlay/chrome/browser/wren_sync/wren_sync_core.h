@@ -56,6 +56,8 @@ bool Merge(Items& into, const Items& from);
 
 // Compares what the browser holds with what was last synced, and records the
 // differences as changes made on this device. Returns whether there were any.
+// An item that only got another place counts as barely changed, so that a new
+// order never undoes a new name or a removal from another device.
 bool NoteLocalChanges(Items& state,
                       const LocalItems& local,
                       int64_t now,
@@ -73,8 +75,14 @@ void ForgetOldDeletions(Items& state, int64_t now);
 
 // Gives siblings their places. `known` has their last known places in the
 // order they are in now, or nullopt for new ones. Keeps as many as possible,
-// so that moving one bookmark changes only that bookmark.
-std::vector<double> PlacesFor(const std::vector<std::optional<double>>& known);
+// so that moving one bookmark changes only that bookmark. Two that were added
+// on different devices can have the same place; their ids settle the order, as
+// in TopDown(), and both keep it.
+struct KnownPlace {
+  std::string id;
+  std::optional<double> place;
+};
+std::vector<double> PlacesFor(const std::vector<KnownPlace>& known);
 
 // Bookmarks. An item's "parent" is another item or one of these.
 inline constexpr char kBarFolder[] = "bar";

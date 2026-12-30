@@ -106,7 +106,9 @@ bool NoteLocalChanges(Items& state,
         item.fields == held.fields) {
       continue;
     }
-    item.time = std::max(now, item.time + 1);
+    const bool only_moved =
+        !added && !item.deleted && item.fields == held.fields;
+    item.time = only_moved ? item.time + 1 : std::max(now, item.time + 1);
     item.device = device;
     item.deleted = false;
     item.order = held.order;
@@ -147,17 +149,20 @@ void ForgetOldDeletions(Items& state, int64_t now) {
   });
 }
 
-std::vector<double> PlacesFor(const std::vector<std::optional<double>>& known) {
+std::vector<double> PlacesFor(const std::vector<KnownPlace>& known) {
   const size_t count = known.size();
   // The longest run of places that already goes up is kept as it is.
   std::vector<size_t> tails;
   std::vector<size_t> before(count, count);
   for (size_t i = 0; i < count; ++i) {
-    if (!known[i]) {
+    if (!known[i].place) {
       continue;
     }
-    auto at = std::ranges::lower_bound(tails, *known[i], std::less<>(),
-                                       [&](size_t index) { return *known[index]; });
+    auto sorted_by = [&known](size_t index) {
+      return std::pair(*known[index].place, std::string_view(known[index].id));
+    };
+    auto at =
+        std::ranges::lower_bound(tails, sorted_by(i), std::less<>(), sorted_by);
     if (at != tails.begin()) {
       before[i] = *(at - 1);
     }
@@ -178,7 +183,7 @@ std::vector<double> PlacesFor(const std::vector<std::optional<double>>& known) {
   size_t i = 0;
   while (i < count) {
     if (kept[i]) {
-      places[i] = *known[i];
+      places[i] = *known[i].place;
       ++i;
       continue;
     }
@@ -190,13 +195,13 @@ std::vector<double> PlacesFor(const std::vector<std::optional<double>>& known) {
     double first = 1;
     double step = 1;
     if (i > 0 && end < count) {
-      step = (*known[end] - places[i - 1]) / static_cast<double>(gap + 1);
+      step = (*known[end].place - places[i - 1]) / static_cast<double>(gap + 1);
       first = places[i - 1] + step;
       too_close = too_close || step < 1e-6;
     } else if (i > 0) {
       first = places[i - 1] + 1;
     } else if (end < count) {
-      first = *known[end] - static_cast<double>(gap);
+      first = *known[end].place - static_cast<double>(gap);
     }
     for (size_t j = 0; j < gap; ++j) {
       places[i + j] = first + step * static_cast<double>(j);

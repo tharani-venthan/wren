@@ -184,10 +184,11 @@
 +}
 --- a/chrome/browser/resources/settings/about_page/about_page.html.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
-@@ -92,6 +92,54 @@
+@@ -92,6 +92,56 @@
        ?hidden="${!this.isManaged_}"></cr-link-row>
  </settings-section>
  
++${this.reportsAvailable_ ? html`
 +<settings-section id="feedback" page-title="Send feedback">
 +  ${this.feedbackSent_ ? html`
 +    <div class="cr-row first feedback-done" role="status">
@@ -235,6 +236,7 @@
 +    </div>
 +  `}
 +</settings-section>
++` : ''}
 +
  <settings-section>
    <div class="info-sections">
@@ -289,11 +291,20 @@
      };
    }
  
-@@ -127,6 +141,14 @@
+@@ -102,6 +116,9 @@
+     status: UpdateStatus.DISABLED,
+   };
+   protected accessor isManaged_: boolean = loadTimeData.getBoolean('isManaged');
++  /** Wren: whether feedback has somewhere to go. */
++  protected readonly reportsAvailable_: boolean =
++      loadTimeData.getBoolean('wrenReportsAvailable');
+   protected accessor managedByIcon_: string =
+       loadTimeData.getString('managedByIcon');
  
+@@ -128,6 +145,14 @@
    protected accessor feedbackAllowedPref_:
        chrome.settingsPrivate.PrefObject<boolean>|undefined;
-+
+ 
 +  protected accessor feedbackMessage_: string = '';
 +  protected accessor feedbackEmail_: string = '';
 +  protected accessor feedbackPictureName_: string = '';
@@ -301,15 +312,14 @@
 +  protected accessor feedbackSending_: boolean = false;
 +  protected accessor feedbackSent_: boolean = false;
 +  private feedbackPicture_: string = '';
- 
++
    private aboutBrowserProxy_: AboutPageBrowserProxy =
        AboutPageBrowserProxyImpl.getInstance();
-@@ -318,8 +340,86 @@
  
-   private checkStatus_(status: UpdateStatus): boolean {
+@@ -320,6 +345,84 @@
      return this.currentUpdateStatusEvent_!.status === status;
-+  }
-+
+   }
+ 
 +  /** Wren: menus open this page at the feedback form. */
 +  override currentRouteChanged(_newRoute: Route) {
 +    if (Router.getInstance().getQueryParameters().has('feedback')) {
@@ -339,8 +349,8 @@
 +      return;
 +    }
 +    this.shadowRoot.querySelector<HTMLInputElement>('#feedbackFile')!.click();
-   }
- 
++  }
++
 +  protected onFeedbackFileChange_(e: Event) {
 +    const input = e.target as HTMLInputElement;
 +    const file = input.files?.[0];
@@ -1005,6 +1015,39 @@
        <g id="devices" viewBox="0 -960 960 960"><path d="M96-192v-96h96v-408q0-29.7 21.15-50.85Q234.3-768 264-768h552v72H264v408h216v96H96Zm516.28 0q-15.28 0-25.78-10.34-10.5-10.34-10.5-25.63v-359.74q0-15.29 10.34-25.79t25.62-10.5h215.76q15.28 0 25.78 10.34 10.5 10.34 10.5 25.63v359.74q0 15.29-10.34 25.79T828.04-192H612.28ZM648-288h144v-264H648v264Zm0 0h144-144Z"></path></g>
        <g id="mail-filled"><path d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"></path></g>
        <g id="feedback" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H5.17l-.59.59-.58.58V4h16v12zm-9-4h2v2h-2zm0-6h2v4h-2z"></path></g>
+--- a/chrome/browser/resources/settings/privacy_page/services_page.html
++++ b/chrome/browser/resources/settings/privacy_page/services_page.html
+@@ -152,7 +152,7 @@
+         </cr-collapse>
+     </div>
+     </template>
+-    <div class="cr-row hr">
++    <div class="cr-row hr" hidden="[[!reportsAvailable_]]">
+       <div class="flex label-wrapper" aria-hidden="true">
+         <div class="label">$i18n{heliumCrashReportingTitle}</div>
+         <div class="cr-secondary-text label">
+--- a/chrome/browser/resources/settings/privacy_page/services_page.ts
++++ b/chrome/browser/resources/settings/privacy_page/services_page.ts
+@@ -97,12 +97,19 @@
+         type: Boolean,
+         value: () => loadTimeData.getBoolean('heliumWebPushAvailable'),
+       },
++
++      // Wren: crash reports are offered once they have somewhere to go.
++      reportsAvailable_: {
++        type: Boolean,
++        value: () => loadTimeData.getBoolean('wrenReportsAvailable'),
++      },
+       webPushPref_: Object,
+     };
+   }
+ 
+   declare private changes_: string[];
+   declare private crashReportingOptions_: DropdownMenuOptionList;
++  declare private reportsAvailable_: boolean;
+   declare private ignoreChecked_: boolean;
+   declare private originOverridePref_:
+       chrome.settingsPrivate.PrefObject<string>|undefined;
 --- a/chrome/browser/resources/settings/route.ts
 +++ b/chrome/browser/resources/settings/route.ts
 @@ -217,6 +217,12 @@
@@ -1032,14 +1075,15 @@
    CAPTIONS: Route;
 --- a/chrome/browser/resources/settings/settings_main/settings_main.html
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.html
-@@ -65,6 +65,14 @@
+@@ -65,6 +65,15 @@
      </div>
    ` : ''}
  
 +  ${this.routes_.WREN_DEVICES ? html`
 +    <div slot="view" id="devices">
 +      ${this.renderPlugin_(this.routes_.WREN_DEVICES) ? html`
-+        <wren-devices-page></wren-devices-page>
++        <wren-devices-page class="cr-centered-card-container">
++        </wren-devices-page>
 +      ` : ''}
 +    </div>
 +  ` : ''}
@@ -1429,7 +1473,15 @@
  #include "chrome/browser/ui/views/tabs/vertical/wren_workspace_switcher.h"
  
  #include <stddef.h>
-@@ -801,6 +802,9 @@
+@@ -123,6 +124,7 @@
+ #include "components/bookmarks/common/bookmark_bar_visibility_state.h"
+ #include "components/bookmarks/common/bookmark_pref_names.h"
+ #include "components/dom_distiller/core/dom_distiller_features.h"
++#include "components/helium_services/wren_addresses.h"
+ #include "components/input/native_web_keyboard_event.h"
+ #include "components/lens/buildflags.h"
+ #include "components/password_manager/core/browser/manage_passwords_referrer.h"
+@@ -801,6 +803,9 @@
        CloseWindow(browser_);
        break;
      case IDC_NEW_TAB: {
@@ -1439,7 +1491,7 @@
        NewTab(browser_, NewTabTypes::kNewTabCommand);
        break;
      }
-@@ -1280,10 +1284,11 @@
+@@ -1280,10 +1285,11 @@
      case IDC_TASK_MANAGER_MAIN_MENU:
        OpenTaskManager(browser_, task_manager::StartAction::kMainMenu);
        break;
@@ -1453,15 +1505,19 @@
      case IDC_REPORT_UNSAFE_SITE:
        OpenReportUnsafeSiteDialog(browser_);
        break;
-@@ -2628,11 +2633,11 @@
+@@ -2628,11 +2634,13 @@
  
    // Show various bits of UI
    command_updater_->UpdateCommandEnabled(IDC_DEVELOPER_MENU, show_main_ui);
 -#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
++  // Wren: feedback needs somewhere to go.
    command_updater_->UpdateCommandEnabled(
        IDC_FEEDBACK,
-       show_main_ui ||
-           browser_->GetType() == BrowserWindowInterface::Type::TYPE_DEVTOOLS);
+-      show_main_ui ||
+-          browser_->GetType() == BrowserWindowInterface::Type::TYPE_DEVTOOLS);
++      wren::HasSentry() &&
++          (show_main_ui || browser_->GetType() ==
++                               BrowserWindowInterface::Type::TYPE_DEVTOOLS));
 +#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
    command_updater_->UpdateCommandEnabled(IDC_REPORT_UNSAFE_SITE, show_main_ui);
  #endif
@@ -1521,7 +1577,15 @@
    // sees new_contents == this and skips the DidOpenRequestedURL notification,
 --- a/chrome/browser/ui/cocoa/main_menu_builder.mm
 +++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
-@@ -303,6 +303,14 @@
+@@ -22,6 +22,7 @@
+ #include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/dom_distiller/core/dom_distiller_features.h"
++#include "components/helium_services/wren_addresses.h"
+ #include "components/strings/grit/components_strings.h"
+ #include "ui/base/accelerators/platform_accelerator_cocoa.h"
+ #import "ui/base/cocoa/macos27_sdk.h"
+@@ -303,6 +304,14 @@
                Item(IDS_CUSTOMIZE_TOUCH_BAR)
                    .tag(IDC_CUSTOMIZE_TOUCH_BAR)
                    .action(@selector(toggleTouchBarCustomizationPalette:))
@@ -1536,7 +1600,7 @@
                    .remove_if(is_pwa),
                Item().is_separator(),
                Item(IDS_STOP_MENU_MAC)
-@@ -574,10 +582,16 @@
+@@ -574,10 +583,17 @@
  
    NSMenuItem* item =
        Item(IDS_HELP_MENU_MAC)
@@ -1550,6 +1614,7 @@
  
 +  // Wren: the form in Settings takes ideas as well as problems.
 +  item.submenu.itemArray.firstObject.title = @"Send Feedback…";
++  item.submenu.itemArray.firstObject.hidden = !wren::HasSentry();
 +
    nsapp.helpMenu = item.submenu;
    return item;
@@ -1916,18 +1981,28 @@
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 --- a/chrome/browser/ui/toolbar/app_menu_model.cc
 +++ b/chrome/browser/ui/toolbar/app_menu_model.cc
-@@ -811,6 +811,11 @@
+@@ -128,6 +128,7 @@
+ #include "components/feature_engagement/public/event_constants.h"
+ #include "components/feature_engagement/public/feature_constants.h"
+ #include "components/helium_services/schema.h"
++#include "components/helium_services/wren_addresses.h"
+ #include "components/lens/lens_features.h"
+ #include "components/omnibox/browser/vector_icons.h"
+ #include "components/password_manager/content/common/web_ui_constants.h"
+@@ -810,6 +811,13 @@
+     SetCommandIcon(
          this, IDC_HELP_PAGE_VIA_MENU,
          features::IsRoundedIconsEnabled() ? kHelpCustomIcon : kHelpMenuOldIcon);
-   }
++  }
 +  // Wren: opens the form in Settings, under About.
-+  AddItem(IDC_FEEDBACK, u"Send &feedback");
-+  SetCommandIcon(
-+      this, IDC_FEEDBACK,
-+      features::IsRoundedIconsEnabled() ? kFeedbackIcon : kReportOldIcon);
++  if (wren::HasSentry()) {
++    AddItem(IDC_FEEDBACK, u"Send &feedback");
++    SetCommandIcon(
++        this, IDC_FEEDBACK,
++        features::IsRoundedIconsEnabled() ? kFeedbackIcon : kReportOldIcon);
+   }
  #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
    if (chrome::CanShowFeedback(browser->GetProfile())) {
-     AddItemWithStringIdAndVectorIcon(
 --- a/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
 @@ -9,15 +9,28 @@
@@ -3501,7 +3576,15 @@
  #include "chrome/browser/ui/webui/settings/accessibility_main_handler.h"
  #include "chrome/browser/ui/webui/settings/appearance_handler.h"
  #include "chrome/browser/ui/webui/settings/brave_import_data_handler.h"
-@@ -297,6 +299,10 @@
+@@ -130,6 +132,7 @@
+ #include "components/contextual_tasks/public/features.h"
+ #include "components/contextual_tasks/public/prefs.h"
+ #include "components/favicon_base/favicon_url_parser.h"
++#include "components/helium_services/wren_addresses.h"
+ #include "components/history/core/browser/features.h"
+ #include "components/metrics/metrics_reporting_choice_service.h"
+ #include "components/optimization_guide/core/optimization_guide_features.h"
+@@ -297,6 +300,12 @@
    AddSettingsPageUIHandler(std::make_unique<ExtensionControlHandler>());
    AddSettingsPageUIHandler(std::make_unique<FontHandler>(profile));
    AddSettingsPageUIHandler(std::make_unique<BraveImportDataHandler>());
@@ -3509,6 +3592,8 @@
 +  html_source->AddBoolean(
 +      "wrenSyncAvailable",
 +      wren_sync::Dropbox::IsAvailable() && !profile->IsOffTheRecord());
++  // Feedback and crash reports are offered once they have somewhere to go.
++  html_source->AddBoolean("wrenReportsAvailable", wren::HasSentry());
    AddSettingsPageUIHandler(std::make_unique<HatsHandler>());
  
  #if BUILDFLAG(IS_WIN)
@@ -3534,6 +3619,159 @@
        win_sparkle_set_eddsa_public_key(BUILDFLAG(WINSPARKLE_ED_KEY));
        RegisterWinSparkleCallbacks();
        win_sparkle_set_update_check_interval(
+--- a/chrome/browser/wren_sync/wren_sync_browser_data.cc
++++ b/chrome/browser/wren_sync/wren_sync_browser_data.cc
+@@ -85,13 +85,13 @@
+                 const std::string& folder_id,
+                 const Items& state,
+                 LocalItems& found) {
+-  std::vector<std::optional<double>> known;
++  std::vector<KnownPlace> known;
+   for (const auto& child : folder.children()) {
+-    const Item* item =
+-        FindAlive(state, child->uuid().AsLowercaseString());
+-    known.push_back(item && Field(*item, kParent) == folder_id
+-                        ? std::optional(item->order)
+-                        : std::nullopt);
++    const std::string id = child->uuid().AsLowercaseString();
++    const Item* item = FindAlive(state, id);
++    known.push_back({id, item && Field(*item, kParent) == folder_id
++                             ? std::optional(item->order)
++                             : std::nullopt});
+   }
+   const std::vector<double> places = PlacesFor(known);
+   for (size_t i = 0; i < folder.children().size(); ++i) {
+@@ -224,10 +224,10 @@
+   if (!list) {
+     return std::nullopt;
+   }
+-  std::vector<std::optional<double>> known;
++  std::vector<KnownPlace> known;
+   for (const auto& [id, url] : *list) {
+     const Item* item = FindAlive(state, id);
+-    known.push_back(item ? std::optional(item->order) : std::nullopt);
++    known.push_back({id, item ? std::optional(item->order) : std::nullopt});
+   }
+   const std::vector<double> places = PlacesFor(known);
+   LocalItems found;
+@@ -286,7 +286,6 @@
+       "wren.new_tab.quick_bar",
+       prefs::kHeliumLayout,
+       prefs::kHeliumRoundedFrame,
+-      prefs::kHeliumUiDensity,
+       prefs::kTabCyclingMRU,
+       bookmarks::prefs::kShowBookmarkBar,
+   };
+@@ -299,7 +298,8 @@
+       ThemeVersion(prefs.GetString(wren_theme::kVersions), /*dark=*/false);
+   for (const char* name : SyncedSettings()) {
+     const Item* known = FindAlive(state, name);
+-    if (version.contains(name)) {
++    // Asking for a setting that this profile doesn't have closes the browser.
++    if (version.contains(name) || !prefs.FindPreference(name)) {
+       if (known) {
+         found[name] = *known;
+       }
+@@ -351,7 +351,7 @@
+       continue;
+     }
+     auto it = state.find(name);
+-    if (it == state.end()) {
++    if (it == state.end() || !prefs.FindPreference(name)) {
+       continue;
+     }
+     if (it->second.deleted) {
+--- a/chrome/browser/wren_sync/wren_sync_core.cc
++++ b/chrome/browser/wren_sync/wren_sync_core.cc
+@@ -106,7 +106,9 @@
+         item.fields == held.fields) {
+       continue;
+     }
+-    item.time = std::max(now, item.time + 1);
++    const bool only_moved =
++        !added && !item.deleted && item.fields == held.fields;
++    item.time = only_moved ? item.time + 1 : std::max(now, item.time + 1);
+     item.device = device;
+     item.deleted = false;
+     item.order = held.order;
+@@ -147,17 +149,20 @@
+   });
+ }
+ 
+-std::vector<double> PlacesFor(const std::vector<std::optional<double>>& known) {
++std::vector<double> PlacesFor(const std::vector<KnownPlace>& known) {
+   const size_t count = known.size();
+   // The longest run of places that already goes up is kept as it is.
+   std::vector<size_t> tails;
+   std::vector<size_t> before(count, count);
+   for (size_t i = 0; i < count; ++i) {
+-    if (!known[i]) {
++    if (!known[i].place) {
+       continue;
+     }
+-    auto at = std::ranges::lower_bound(tails, *known[i], std::less<>(),
+-                                       [&](size_t index) { return *known[index]; });
++    auto sorted_by = [&known](size_t index) {
++      return std::pair(*known[index].place, std::string_view(known[index].id));
++    };
++    auto at =
++        std::ranges::lower_bound(tails, sorted_by(i), std::less<>(), sorted_by);
+     if (at != tails.begin()) {
+       before[i] = *(at - 1);
+     }
+@@ -178,7 +183,7 @@
+   size_t i = 0;
+   while (i < count) {
+     if (kept[i]) {
+-      places[i] = *known[i];
++      places[i] = *known[i].place;
+       ++i;
+       continue;
+     }
+@@ -190,13 +195,13 @@
+     double first = 1;
+     double step = 1;
+     if (i > 0 && end < count) {
+-      step = (*known[end] - places[i - 1]) / static_cast<double>(gap + 1);
++      step = (*known[end].place - places[i - 1]) / static_cast<double>(gap + 1);
+       first = places[i - 1] + step;
+       too_close = too_close || step < 1e-6;
+     } else if (i > 0) {
+       first = places[i - 1] + 1;
+     } else if (end < count) {
+-      first = *known[end] - static_cast<double>(gap);
++      first = *known[end].place - static_cast<double>(gap);
+     }
+     for (size_t j = 0; j < gap; ++j) {
+       places[i + j] = first + step * static_cast<double>(j);
+--- a/chrome/browser/wren_sync/wren_sync_core.h
++++ b/chrome/browser/wren_sync/wren_sync_core.h
+@@ -56,6 +56,8 @@
+ 
+ // Compares what the browser holds with what was last synced, and records the
+ // differences as changes made on this device. Returns whether there were any.
++// An item that only got another place counts as barely changed, so that a new
++// order never undoes a new name or a removal from another device.
+ bool NoteLocalChanges(Items& state,
+                       const LocalItems& local,
+                       int64_t now,
+@@ -73,8 +75,14 @@
+ 
+ // Gives siblings their places. `known` has their last known places in the
+ // order they are in now, or nullopt for new ones. Keeps as many as possible,
+-// so that moving one bookmark changes only that bookmark.
+-std::vector<double> PlacesFor(const std::vector<std::optional<double>>& known);
++// so that moving one bookmark changes only that bookmark. Two that were added
++// on different devices can have the same place; their ids settle the order, as
++// in TopDown(), and both keep it.
++struct KnownPlace {
++  std::string id;
++  std::optional<double> place;
++};
++std::vector<double> PlacesFor(const std::vector<KnownPlace>& known);
+ 
+ // Bookmarks. An item's "parent" is another item or one of these.
+ inline constexpr char kBarFolder[] = "bar";
 --- a/chrome/installer/helium_update_helper/payload_verifier.cc
 +++ b/chrome/installer/helium_update_helper/payload_verifier.cc
 @@ -4,17 +4,9 @@
@@ -8470,13 +8708,13 @@
 +                const std::string& folder_id,
 +                const Items& state,
 +                LocalItems& found) {
-+  std::vector<std::optional<double>> known;
++  std::vector<KnownPlace> known;
 +  for (const auto& child : folder.children()) {
-+    const Item* item =
-+        FindAlive(state, child->uuid().AsLowercaseString());
-+    known.push_back(item && Field(*item, kParent) == folder_id
-+                        ? std::optional(item->order)
-+                        : std::nullopt);
++    const std::string id = child->uuid().AsLowercaseString();
++    const Item* item = FindAlive(state, id);
++    known.push_back({id, item && Field(*item, kParent) == folder_id
++                             ? std::optional(item->order)
++                             : std::nullopt});
 +  }
 +  const std::vector<double> places = PlacesFor(known);
 +  for (size_t i = 0; i < folder.children().size(); ++i) {
@@ -8609,10 +8847,10 @@
 +  if (!list) {
 +    return std::nullopt;
 +  }
-+  std::vector<std::optional<double>> known;
++  std::vector<KnownPlace> known;
 +  for (const auto& [id, url] : *list) {
 +    const Item* item = FindAlive(state, id);
-+    known.push_back(item ? std::optional(item->order) : std::nullopt);
++    known.push_back({id, item ? std::optional(item->order) : std::nullopt});
 +  }
 +  const std::vector<double> places = PlacesFor(known);
 +  LocalItems found;
@@ -8671,7 +8909,6 @@
 +      "wren.new_tab.quick_bar",
 +      prefs::kHeliumLayout,
 +      prefs::kHeliumRoundedFrame,
-+      prefs::kHeliumUiDensity,
 +      prefs::kTabCyclingMRU,
 +      bookmarks::prefs::kShowBookmarkBar,
 +  };
@@ -8684,7 +8921,8 @@
 +      ThemeVersion(prefs.GetString(wren_theme::kVersions), /*dark=*/false);
 +  for (const char* name : SyncedSettings()) {
 +    const Item* known = FindAlive(state, name);
-+    if (version.contains(name)) {
++    // Asking for a setting that this profile doesn't have closes the browser.
++    if (version.contains(name) || !prefs.FindPreference(name)) {
 +      if (known) {
 +        found[name] = *known;
 +      }
@@ -8736,7 +8974,7 @@
 +      continue;
 +    }
 +    auto it = state.find(name);
-+    if (it == state.end()) {
++    if (it == state.end() || !prefs.FindPreference(name)) {
 +      continue;
 +    }
 +    if (it->second.deleted) {
@@ -8846,7 +9084,7 @@
 +#endif  // CHROME_BROWSER_WREN_SYNC_WREN_SYNC_BROWSER_DATA_H_
 --- /dev/null
 +++ b/chrome/browser/wren_sync/wren_sync_core.cc
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,370 @@
 +// Copyright 2026 The Wren Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8955,7 +9193,9 @@
 +        item.fields == held.fields) {
 +      continue;
 +    }
-+    item.time = std::max(now, item.time + 1);
++    const bool only_moved =
++        !added && !item.deleted && item.fields == held.fields;
++    item.time = only_moved ? item.time + 1 : std::max(now, item.time + 1);
 +    item.device = device;
 +    item.deleted = false;
 +    item.order = held.order;
@@ -8996,17 +9236,20 @@
 +  });
 +}
 +
-+std::vector<double> PlacesFor(const std::vector<std::optional<double>>& known) {
++std::vector<double> PlacesFor(const std::vector<KnownPlace>& known) {
 +  const size_t count = known.size();
 +  // The longest run of places that already goes up is kept as it is.
 +  std::vector<size_t> tails;
 +  std::vector<size_t> before(count, count);
 +  for (size_t i = 0; i < count; ++i) {
-+    if (!known[i]) {
++    if (!known[i].place) {
 +      continue;
 +    }
-+    auto at = std::ranges::lower_bound(tails, *known[i], std::less<>(),
-+                                       [&](size_t index) { return *known[index]; });
++    auto sorted_by = [&known](size_t index) {
++      return std::pair(*known[index].place, std::string_view(known[index].id));
++    };
++    auto at =
++        std::ranges::lower_bound(tails, sorted_by(i), std::less<>(), sorted_by);
 +    if (at != tails.begin()) {
 +      before[i] = *(at - 1);
 +    }
@@ -9027,7 +9270,7 @@
 +  size_t i = 0;
 +  while (i < count) {
 +    if (kept[i]) {
-+      places[i] = *known[i];
++      places[i] = *known[i].place;
 +      ++i;
 +      continue;
 +    }
@@ -9039,13 +9282,13 @@
 +    double first = 1;
 +    double step = 1;
 +    if (i > 0 && end < count) {
-+      step = (*known[end] - places[i - 1]) / static_cast<double>(gap + 1);
++      step = (*known[end].place - places[i - 1]) / static_cast<double>(gap + 1);
 +      first = places[i - 1] + step;
 +      too_close = too_close || step < 1e-6;
 +    } else if (i > 0) {
 +      first = places[i - 1] + 1;
 +    } else if (end < count) {
-+      first = *known[end] - static_cast<double>(gap);
++      first = *known[end].place - static_cast<double>(gap);
 +    }
 +    for (size_t j = 0; j < gap; ++j) {
 +      places[i + j] = first + step * static_cast<double>(j);
@@ -9214,7 +9457,7 @@
 +}  // namespace wren_sync
 --- /dev/null
 +++ b/chrome/browser/wren_sync/wren_sync_core.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,121 @@
 +// Copyright 2026 The Wren Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -9273,6 +9516,8 @@
 +
 +// Compares what the browser holds with what was last synced, and records the
 +// differences as changes made on this device. Returns whether there were any.
++// An item that only got another place counts as barely changed, so that a new
++// order never undoes a new name or a removal from another device.
 +bool NoteLocalChanges(Items& state,
 +                      const LocalItems& local,
 +                      int64_t now,
@@ -9290,8 +9535,14 @@
 +
 +// Gives siblings their places. `known` has their last known places in the
 +// order they are in now, or nullopt for new ones. Keeps as many as possible,
-+// so that moving one bookmark changes only that bookmark.
-+std::vector<double> PlacesFor(const std::vector<std::optional<double>>& known);
++// so that moving one bookmark changes only that bookmark. Two that were added
++// on different devices can have the same place; their ids settle the order, as
++// in TopDown(), and both keep it.
++struct KnownPlace {
++  std::string id;
++  std::optional<double> place;
++};
++std::vector<double> PlacesFor(const std::vector<KnownPlace>& known);
 +
 +// Bookmarks. An item's "parent" is another item or one of these.
 +inline constexpr char kBarFolder[] = "bar";
@@ -9330,7 +9581,7 @@
 +#endif  // CHROME_BROWSER_WREN_SYNC_WREN_SYNC_CORE_H_
 --- /dev/null
 +++ b/chrome/browser/wren_sync/wren_sync_service.cc
-@@ -0,0 +1,1167 @@
+@@ -0,0 +1,1177 @@
 +// Copyright 2026 The Wren Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -9547,6 +9798,9 @@
 +struct WrenSyncService::Pending {
 +  std::vector<Dropbox::File> to_read;
 +  std::map<std::string, std::vector<Items>> incoming;
++  // Counts as read only once it is applied, or it would be skipped the next
++  // time when a later download fails.
++  std::map<std::string, std::string> revisions;
 +  struct Upload {
 +    std::string name;
 +    std::string text;
@@ -10162,7 +10416,7 @@
 +      text ? base::JSONReader::ReadDict(*text, base::JSON_PARSE_RFC)
 +           : std::nullopt;
 +  // A file that can't be read isn't tried again until it changes.
-+  read_[name] = file.revision;
++  pending_->revisions[name] = file.revision;
 +  if (content) {
 +    if (kind == kTabs) {
 +      const base::ListValue* windows = content->FindList("windows");
@@ -10184,6 +10438,13 @@
 +    base::AutoReset<bool> applying(&applying_, true);
 +    for (const char* kind : kMergedKinds) {
 +      ApplyKind(kind, now);
++    }
++  }
++  for (const auto& [name, revision] : pending_->revisions) {
++    const std::string kind = name.substr(0, name.find('/'));
++    // Pinned tabs that aren't shared here yet are read once they are.
++    if (kind == kTabs || joined_.contains(kind)) {
++      read_[name] = revision;
 +    }
 +  }
 +

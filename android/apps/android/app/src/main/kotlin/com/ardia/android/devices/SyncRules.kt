@@ -44,13 +44,19 @@ internal object SyncRules {
         return merged
     }
 
-    /** Compares what the phone holds with what was last synced, and records the differences as changes made here. */
+    /**
+     * Compares what the phone holds with what was last synced, and records the differences as changes made here. An item
+     * that only got another place counts as barely changed, so that a new order never undoes a new name or a removal from
+     * another device.
+     */
     fun noteLocalChanges(state: SyncItems, local: SyncItems, now: Long, device: String): SyncItems {
         val noted = HashMap(state)
         for ((id, held) in local) {
             val item = noted[id]
             if (item != null && !item.deleted && item.order == held.order && item.fields == held.fields) continue
-            noted[id] = SyncItem(maxOf(now, (item?.time ?: 0) + 1), device, false, held.order, held.fields)
+            val onlyMoved = item != null && !item.deleted && item.fields == held.fields
+            val time = if (item != null && onlyMoved) item.time + 1 else maxOf(now, (item?.time ?: 0) + 1)
+            noted[id] = SyncItem(time, device, false, held.order, held.fields)
         }
         for ((id, item) in state) {
             if (item.deleted || id in local) continue
