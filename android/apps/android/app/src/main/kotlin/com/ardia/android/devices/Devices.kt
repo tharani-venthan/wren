@@ -10,6 +10,7 @@ import com.ardia.android.BuildConfig
 import com.ardia.android.browse.LocalBookmarks
 import com.ardia.android.chatgpt.BrowserReturn
 import com.ardia.android.chatgpt.ChatGPTSecrets
+import com.ardia.android.chatgpt.hasOtherBrowser
 import com.ardia.android.chatgpt.openSignInPage
 import com.ardia.android.core.CoreStore
 import java.io.File
@@ -90,13 +91,13 @@ internal class Devices(private val app: Application, private val store: CoreStor
     }
 
     /** Opens Dropbox's page and waits for the answer. */
-    fun connect(activity: Activity) {
+    fun connect(activity: Activity, openHere: (String) -> PageInWren) {
         if (signingIn?.isActive == true) return
         signingIn = scope.launch(Dispatchers.Main.immediate) {
             sync.signingIn()
             var problem: String? = null
             try {
-                problem = signIn(activity)
+                problem = signIn(activity, openHere)
             } catch (failed: CloudProblem) {
                 problem = if (failed.result == CloudResult.Offline) "Wren can’t reach Dropbox. Check your connection." else "Dropbox didn’t finish the sign-in. Try again."
             } finally {
@@ -105,7 +106,10 @@ internal class Devices(private val app: Application, private val store: CoreStor
         }
     }
 
-    private suspend fun signIn(activity: Activity): String? {
+    /** Dropbox's page in a tab of Wren itself. `closed` ends when the person closes that tab. */
+    class PageInWren(val closed: Job, val finish: () -> Unit)
+
+    private suspend fun signIn(activity: Activity, openHere: (String) -> PageInWren): String? {
         val request = Dropbox.SignIn()
         val server = try {
             withContext(Dispatchers.IO) { SignInReturn.start(request.state) }
@@ -113,18 +117,20 @@ internal class Devices(private val app: Application, private val store: CoreStor
             return "Another app on this phone is in the way of signing in. Restart the phone and try again."
         }
         val returned = BrowserReturn(activity)
+        val page = if (hasOtherBrowser(activity)) null else openHere(request.page)
         val code = try {
-            if (!openSignInPage(activity, request.page, "Sign in to Dropbox with")) return "Wren found no browser to open Dropbox in."
+            if (page == null && !openSignInPage(activity, request.page, "Sign in to Dropbox with")) return "Wren found no browser to open Dropbox in."
             val answer = withTimeoutOrNull(SIGN_IN_TIMEOUT_MS) {
                 select<String?> {
                     server.code.onAwait { it }
-                    returned.cameBackEmpty.onAwait { null }
+                    if (page == null) returned.cameBackEmpty.onAwait { null } else page.closed.onJoin { null }
                 }
             }
             answer ?: if (server.code.isCompleted) server.code.await() else null
         } finally {
             returned.stop()
             server.stop()
+            page?.finish?.invoke()
         } ?: return null
         val token = request.finish(code)
         withContext(Dispatchers.Default) { sync.connected(token) }

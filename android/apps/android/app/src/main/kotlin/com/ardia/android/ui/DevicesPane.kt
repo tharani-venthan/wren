@@ -62,7 +62,7 @@ internal fun DevicesPane(browser: Browser) {
     // Whoever opens this page wants to see the latest.
     LaunchedEffect(devices) { devices.scope.launch { devices.sync.sync() } }
     when (state.stage) {
-        SyncStage.Off, SyncStage.SignedOut -> ConnectPart(devices, state)
+        SyncStage.Off, SyncStage.SignedOut -> ConnectPart(devices, state, browser)
         SyncStage.Connecting -> SettingsGroup { item { SettingsButtonRow("Connecting…", busy = true) {} } }
         SyncStage.NewWords -> NewWordsPart(devices, state)
         SyncStage.NeedsWords -> TypeWordsPart(devices)
@@ -71,15 +71,30 @@ internal fun DevicesPane(browser: Browser) {
 }
 
 @Composable
-private fun ConnectPart(devices: Devices, state: PhoneSyncState) {
+private fun ConnectPart(devices: Devices, state: PhoneSyncState, browser: Browser) {
     val context = LocalContext.current
+    val connect: () -> Unit = {
+        context.findActivity()?.let { activity ->
+            devices.connect(activity) { page ->
+                val tab = browser.openTab(page, TabOrigin.LINK, false)
+                browser.closeSettings()
+                val closed = devices.scope.launch { while (tab != null && browser.tab(tab) != null) delay(500) }
+                Devices.PageInWren(closed) {
+                    closed.cancel()
+                    tab?.let { browser.closeTab(it) }
+                    SettingsNav.request(SettingsPane.Devices)
+                    browser.openSettings()
+                }
+            }
+        }
+    }
     val again = state.stage == SyncStage.SignedOut
     SettingsHero(
         title = if (again) "Sign In Again" else "The Same on Every Device",
         subtitle = if (again) "Dropbox needs you to sign in again. Nothing is lost." else "It uses your own Dropbox; a free one is enough. Everything is locked before it leaves this phone, so Dropbox can’t read it.",
         leading = { SettingsHeroTile(ArdiaSymbols.macbookAndIphone, SettingsBadgeTints.teal) },
         action = {
-            Button(enabled = !state.busy, onClick = { context.findActivity()?.let(devices::connect) }, shape = Corners.pill) {
+            Button(enabled = !state.busy, onClick = connect, shape = Corners.pill) {
                 Text(if (state.busy) "Waiting for Dropbox…" else "Connect Dropbox")
             }
         },
