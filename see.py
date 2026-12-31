@@ -1324,13 +1324,13 @@ def case_setupsync():
 
 
 def case_nokeys():
-    """Without the owner's Dropbox and Sentry, nothing about them shows."""
+    """Dropbox is set up, so syncing is offered. Without the owner's Sentry, nothing about that shows."""
     prefs({**BASE, "helium.services.enabled": True, "helium.services.user_consented": True}); start("about:blank")
     every = """(() => { const out = []; const walk = n => { for (const e of n.querySelectorAll('*')) { if (e.getClientRects().length && !e.shadowRoot && !e.children.length) out.push(e.textContent.trim()); if (e.shadowRoot) walk(e.shadowRoot); } }; walk(document); return out.filter(Boolean).join(' | '); })()"""
     open_tab("chrome://settings/help", 4); text = js("chrome://settings/help", every) or ""
     say("About Wren" in text and "Version" in text, "the About page is really there", text[:200])
     say("Send feedback" not in text, "no feedback form without an address", text[-300:]); shot("1-about")
-    say("Sync & devices" not in text, "no devices page in the menu", text[:300])
+    say("Sync & devices" in text, "the devices page is in the menu", text[:300])
     open_tab("chrome://settings/privacy/services", 4); text = js("chrome://settings/privacy/services", every) or ""
     say(len(text) > 200 and "rash report" not in text, "no crash report switch without an address", text[:500]); shot("2-services")
 
