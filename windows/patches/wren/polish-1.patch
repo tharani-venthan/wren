@@ -4079,6 +4079,130 @@
      support->SetAllowThrottling(true);
    }
  
+--- a/third_party/ublock/js/storage.js
++++ b/third_party/ublock/js/storage.js
+@@ -671,6 +671,9 @@
+     return io.get(this.userFiltersPath);
+ };
+ 
++// Wren: filters the user adds while loadFilterLists() reads the lists.
++let addedMeanwhile = [];
++
+ µb.appendUserFilters = async function(filters, options) {
+     filters = filters.trim();
+     if ( filters.length === 0 ) { return; }
+@@ -727,6 +730,7 @@
+     const acceptedCount = snfe.acceptedCount + cfe.acceptedCount;
+     const discardedCount = snfe.discardedCount + cfe.discardedCount;
+     this.applyCompiledFilters(compiledFilters, true);
++    addedMeanwhile.push(compiledFilters);
+     const entry = this.availableFilterLists[this.userFiltersPath];
+     const deltaEntryCount =
+         snfe.acceptedCount +
+@@ -1030,7 +1034,7 @@
+         loadedListKeys.push(assetKey);
+     };
+ 
+-    const onFilterListsReady = lists => {
++    const onFilterListsReady = async lists => {
+         logger.writeOne({
+             realm: 'message',
+             type: 'info',
+@@ -1039,7 +1043,39 @@
+ 
+         µb.availableFilterLists = lists;
+ 
+-        if ( vAPI.Net.canSuspend() ) {
++        // Wren: read all the lists first, and only then swap the filters, in
++        // one go. The old filters used to be thrown away before the new ones
++        // were read. A page that opened in between was told there was nothing
++        // to hide, never asked again, and kept the empty boxes of its ads.
++        // At launch there are no old filters to go on with, so pages wait.
++        const refreshing = µb.readyToFilter === true;
++
++        if ( refreshing === false && vAPI.Net.canSuspend() ) {
++            vAPI.net.suspend();
++        }
++
++        addedMeanwhile = [];
++        const toLoad = [];
++        for ( const assetKey in lists ) {
++            if ( Object.hasOwn(lists, assetKey) === false ) { continue; }
++            if ( lists[assetKey].off ) { continue; }
++            toLoad.push(µb.getCompiledFilterList(assetKey));
++        }
++        const loaded = await Promise.all(toLoad);
++
++        if (
++            µb.inMemoryFilters.length !== 0 &&
++            µb.inMemoryFiltersCompiled === ''
++        ) {
++            µb.inMemoryFiltersCompiled =
++                µb.compileFilters(µb.inMemoryFilters.join('\n'), {
++                    assetKey: 'in-memory',
++                    trustedSource: true,
++                });
++        }
++
++        // Nothing may wait from here until onDone() has run.
++        if ( refreshing && vAPI.Net.canSuspend() ) {
+             vAPI.net.suspend();
+         }
+         staticExtFilteringEngine.reset();
+@@ -1049,37 +1085,26 @@
+ 
+         ubolog(`loadFilterLists() All filters removed at ${elapsed()}`);
+ 
+-        // We need to build a complete list of assets to pull first: this is
+-        // because it *may* happens that some load operations are synchronous:
+-        // This happens for assets which do not exist, or assets with no
+-        // content.
+-        const toLoad = [];
+-        for ( const assetKey in lists ) {
+-            if ( Object.hasOwn(lists, assetKey) === false ) { continue; }
+-            if ( lists[assetKey].off ) { continue; }
+-            toLoad.push(
+-                µb.getCompiledFilterList(assetKey).then(details => {
+-                    applyCompiledFilters(details.assetKey, details.content);
+-                })
+-            );
++        for ( const { assetKey, content } of loaded ) {
++            applyCompiledFilters(assetKey, content);
+         }
+ 
+-        if ( µb.inMemoryFilters.length !== 0 ) {
+-            if ( µb.inMemoryFiltersCompiled === '' ) {
+-                µb.inMemoryFiltersCompiled =
+-                    µb.compileFilters(µb.inMemoryFilters.join('\n'), {
+-                        assetKey: 'in-memory',
+-                        trustedSource: true,
+-                    });
+-            }
+-            if ( µb.inMemoryFiltersCompiled !== '' ) {
+-                toLoad.push(
+-                    µb.applyCompiledFilters(µb.inMemoryFiltersCompiled, true)
+-                );
+-            }
++        if (
++            µb.inMemoryFilters.length !== 0 &&
++            µb.inMemoryFiltersCompiled !== ''
++        ) {
++            µb.applyCompiledFilters(µb.inMemoryFiltersCompiled, true);
+         }
+ 
+-        return Promise.all(toLoad);
++        // A filter the user added meanwhile only went into the old filters.
++        // The saved compiled copy may miss it as well, so have it made again.
++        if ( addedMeanwhile.length !== 0 ) {
++            for ( const compiled of addedMeanwhile ) {
++                µb.applyCompiledFilters(compiled, true);
++            }
++            addedMeanwhile = [];
++            µb.removeCompiledFilterList(µb.userFiltersPath);
++        }
+     };
+ 
+     µb.loadFilterLists = function() {
 --- /dev/null
 +++ b/chrome/browser/resources/new_tab_page/wren_sections.css
 @@ -0,0 +1,548 @@

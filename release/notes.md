@@ -43,8 +43,8 @@ Version 1 has to be removed first, because Wren now has its own signing key. **T
 
 | You have | Download | Works on |
 |---|---|---|
-| A Mac | `Wren-0.22.7.4-mac-arm64.dmg` | Apple chip (M1 or newer), macOS 13 or newer |
-| A Windows PC | `Wren-0.22.7.4-windows-x64-setup.exe` | 64-bit Windows 10 or 11 |
+| A Mac | `Wren-0.22.7.5-mac-arm64.dmg` | Apple chip (M1 or newer), macOS 13 or newer |
+| A Windows PC | `Wren-0.22.7.5-windows-x64-setup.exe` | 64-bit Windows 10 or 11 |
 | An Android phone | `Wren-0.1.0-android.apk` | Android 10 or newer |
 
 The files are under **Assets**, at the bottom.
