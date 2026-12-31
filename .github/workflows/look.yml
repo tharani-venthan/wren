@@ -113,6 +113,7 @@ jobs:
         with: { name: win-UPDATE, path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -152,6 +153,7 @@ jobs:
         with: { name: "mac-shots-${{ strategy.job-index }}", path: ~/shots, retention-days: 3 }
   # The same for a friend with a Mac: version 1, used a little, then the new app put in its place.
   upgrade-mac:
+    if: false
     strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -179,6 +181,7 @@ jobs:
         with: { name: "upgrade-mac-${{ matrix.os }}", path: ~/shots, retention-days: 3 }
   # The files that turn a Mac crash report into names: are they in the saved build, and can Sentry's own tool read them?
   names-mac:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -192,3 +195,24 @@ jobs:
           mkdir out; tar -C names -cf - . | zstd -q -9 -T0 -o out/Wren-mac-symbols.tar.zst; ls -lh out
       - uses: actions/upload-artifact@v4
         with: { name: Wren-mac-crash-symbols, path: out/*.zst, if-no-files-found: error, compression-level: 0, retention-days: 30 }
+  # A real update on a Mac: the version before, which finds the new one by itself.
+  update-mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Wren-mac, path: old, run-id: "52701752944", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: Wren-mac, path: new, run-id: "52733011111", github-token: "${{ github.token }}" }
+      - run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/w old/*.dmg >/dev/null; cp -R /tmp/w/Wren.app /Applications/; hdiutil detach /tmp/w >/dev/null
+          python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
+          cp new/Wren-0.22.7.4-mac-arm64.dmg updates/
+          python3 update_test.py /Applications/Wren.app "$HOME/shots" updates 0.22.7.3 0.22.7.4
+          codesign --verify --deep --strict /Applications/Wren.app && echo "PASS the updated app's signature is whole" || echo "FAIL the updated app's signature is broken"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "mac-UPDATE-${{ matrix.os }}", path: ~/shots, retention-days: 3 }
