@@ -90,6 +90,7 @@ jobs:
         with: { name: "upgrade-${{ matrix.wren }}", path: 'D:\shots', retention-days: 3 }
   # The real thing: 0.22.7.3 finds 0.22.7.4, checks it, and becomes it.
   update:
+    if: false
     runs-on: windows-2025
     timeout-minutes: 25
     defaults: { run: { shell: pwsh } }
@@ -112,13 +113,16 @@ jobs:
         with: { name: win-UPDATE, path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
-    if: false
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, build: "52701752944", group: "SYNC" }
-          - { os: macos-26, build: "52701752944", group: "UPDATE" }
+          - { os: macos-15, build: "52733011111", group: "staystill staymouse compactfocus lights sidebar menu" }
+          - { os: macos-26, build: "52733011111", group: "setup themes looks quickbar" }
+          - { os: macos-15, build: "52733011111", group: "setup themes looks quickbar" }
+          - { os: macos-26, build: "52733011111", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
+          - { os: macos-15, build: "52733011111", group: "ads setupsync nokeys" }
+          - { os: macos-15, build: "52733011111", group: "SYNC" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -148,7 +152,6 @@ jobs:
         with: { name: "mac-shots-${{ strategy.job-index }}", path: ~/shots, retention-days: 3 }
   # The same for a friend with a Mac: version 1, used a little, then the new app put in its place.
   upgrade-mac:
-    if: false
     strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -157,7 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: Wren-mac, path: ready, run-id: "52701752944", github-token: "${{ github.token }}" }
+        with: { name: Wren-mac, path: ready, run-id: "52733011111", github-token: "${{ github.token }}" }
       - run: |
           python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
           gh release download v0.1.0-test1 -p '*.dmg' -D old
@@ -174,3 +177,18 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "upgrade-mac-${{ matrix.os }}", path: ~/shots, retention-days: 3 }
+  # The files that turn a Mac crash report into names: are they in the saved build, and can Sentry's own tool read them?
+  names-mac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: mac-progress, path: save, run-id: "52733011111", github-token: "${{ github.token }}", repository: "${{ github.repository }}" }
+      - shell: bash
+        run: |
+          mkdir names; zstd -dc save/src.tar.zst | tar -C names --strip-components=3 --wildcards -xf - 'src/out/Default/Wren*.unstripped'
+          rm -r save; ls -lh names
+          for f in names/*.unstripped; do echo "== $f"; npx --yes @sentry/cli@2 difutil check "$f" || true; done
+          mkdir out; tar -C names -cf - . | zstd -q -9 -T0 -o out/Wren-mac-symbols.tar.zst; ls -lh out
+      - uses: actions/upload-artifact@v4
+        with: { name: Wren-mac-crash-symbols, path: out/*.zst, if-no-files-found: error, compression-level: 0, retention-days: 30 }
