@@ -11504,7 +11504,7 @@
 +
 +// Wren's registration with Dropbox, for keeping devices the same. It names the
 +// app and is not a secret. While it is empty the devices page isn't offered.
-+inline constexpr std::string_view kDropboxAppKey = "";
++inline constexpr std::string_view kDropboxAppKey = "xpqbe75wmgze8aj";
 +
 +inline constexpr bool HasSentry() {
 +  return !kSentryHost.empty() && !kSentryProject.empty() && !kSentryKey.empty();

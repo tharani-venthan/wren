@@ -13,7 +13,7 @@ internal object WrenAddresses {
     const val SENTRY_KEY = ""
 
     // Wren's name at Dropbox, for syncing. It is no secret. While it is empty, syncing is not offered.
-    const val DROPBOX_APP_KEY = ""
+    const val DROPBOX_APP_KEY = "xpqbe75wmgze8aj"
 
     val hasSentry: Boolean get() = SENTRY_HOST.isNotEmpty() && SENTRY_PROJECT.isNotEmpty() && SENTRY_KEY.isNotEmpty()
     val envelope: String get() = "https://$SENTRY_HOST/api/$SENTRY_PROJECT/envelope/?sentry_key=$SENTRY_KEY"
