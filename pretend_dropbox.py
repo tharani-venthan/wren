@@ -26,6 +26,8 @@ class PretendDropbox:
                 box.asked.append("authorize")
                 ok = q.get("code_challenge_method") == "S256" and q.get("response_type") == "code" and q.get("token_access_type") == "offline"
                 if not ok or q.get("redirect_uri") != "http://localhost:47613/wren": return self.reply(400, b"bad sign-in")
+                # Asked for everything ticked, the real one shuts out personal accounts when that holds a team permission.
+                if sorted(q.get("scope", "").split()) != ["files.content.read", "files.content.write", "files.metadata.read"]: return self.reply(400, b"Please sign in with a work account.")
                 code = f"code{len(box.codes) + 1}"; box.codes[code] = q["code_challenge"]
                 self.reply(302, b"", Location=q["redirect_uri"] + "?" + urllib.parse.urlencode({"code": code, "state": q["state"]}))
 

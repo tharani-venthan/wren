@@ -3,12 +3,11 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
-    if: false
     strategy:
       fail-fast: false
       matrix:
-        build: ["53015109602"]
-        case: [quickbar, looks, themes, setup, setupsync, settings, sidebar, menu, newtab, peek, lasttab, lasttabtop, smoothplain, smoothsaver, smoothhover, compactfocus, ads, nokeys, SYNC]
+        build: ["53291834710"]
+        case: [quickbar, looks, themes, setup, setupsync, settings, sidebar, menu, newtab, peek, lasttab, lasttabtop, smoothplain, smoothsaver, smoothhover, compactfocus, ads, nokeys, icons, SYNC]
     runs-on: windows-2025
     timeout-minutes: 25
     defaults: { run: { shell: pwsh } }
@@ -44,7 +43,6 @@ jobs:
         with: { name: "win-${{ matrix.case }}", path: 'D:\shots', retention-days: 3 }
   # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
   upgrade:
-    if: false
     strategy: { fail-fast: false, matrix: { wren: [closed, open, shown] } }
     runs-on: windows-2025
     timeout-minutes: 20
@@ -53,16 +51,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: Wren-windows, path: 'D:\ready', run-id: "53015109602", github-token: "${{ github.token }}" }
+        with: { name: Wren-windows, path: 'D:\ready', run-id: "53291834710", github-token: "${{ github.token }}" }
       - run: |
           Set-DisplayResolution -Width 1600 -Height 900 -Force -ErrorAction Continue
-          python -m pip install --quiet pillow websocket-client
+          python -m pip install --quiet pillow websocket-client cryptography
           gh release download v0.1.0-test1 -p '*-setup.exe' -D D:\old
           $app = "$env:LOCALAPPDATA\Wren\Wren\Application"
           function Look($when) { Get-ChildItem $app -Recurse -Include chrome.dll,chrome.exe,new_chrome.exe | ForEach-Object { "$when $($_.FullName.Substring($app.Length)) $((Get-FileHash $_.FullName).Hash.Substring(0,12))" } }
           Start-Process (Get-ChildItem D:\old\*-setup.exe).FullName '/S' -Wait
           Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           Look 'version-1'
+          # Separately: an icon that setup saved with the wrong address.
+          if ('${{ matrix.wren }}' -eq 'closed') { $env:WREN_PROFILE = 'D:\icons'; python see.py iconsold "$app\chrome.exe" D:\shots; Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; $env:WREN_PROFILE = 'D:\friend' }
           "new installer: $((Get-ChildItem D:\ready\*-setup.exe).Name)"
           if ('${{ matrix.wren }}' -ne 'closed') { $env:LEAVE_OPEN = '1' }
           python see.py upgradeold "$app\chrome.exe" D:\shots
@@ -83,6 +83,7 @@ jobs:
           python see.py upgradenew "$app\chrome.exe" D:\shots
           Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
           Look 'after-reopening'
+          if ('${{ matrix.wren }}' -eq 'closed') { $env:WREN_PROFILE = 'D:\icons'; python see.py iconsnew "$app\chrome.exe" D:\shots; Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force }
           "version now: $((Get-Item "$app\chrome.exe").VersionInfo.ProductVersion)"
           exit 0
       - if: always()
@@ -99,7 +100,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: Wren-windows, path: 'D:\old', run-id: "52701757934", github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@v4
-        with: { name: Wren-windows, path: 'D:\new', run-id: "53015109602", github-token: "${{ github.token }}" }
+        with: { name: Wren-windows, path: 'D:\new', run-id: "53291834710", github-token: "${{ github.token }}" }
       - run: |
           Set-DisplayResolution -Width 1600 -Height 900 -Force -ErrorAction Continue
           python -m pip install --quiet pillow websocket-client
@@ -113,16 +114,17 @@ jobs:
         with: { name: win-UPDATE, path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
+    if: false
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, build: "53015104476", group: "staystill staymouse compactfocus lights sidebar menu" }
-          - { os: macos-26, build: "53015104476", group: "setup themes looks quickbar" }
-          - { os: macos-15, build: "53015104476", group: "setup themes looks quickbar" }
-          - { os: macos-26, build: "53015104476", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
-          - { os: macos-15, build: "53015104476", group: "ads setupsync nokeys" }
-          - { os: macos-15, build: "53015104476", group: "SYNC" }
+          - { os: macos-15, build: "53291831613", group: "staystill staymouse compactfocus lights sidebar menu" }
+          - { os: macos-26, build: "53291831613", group: "setup themes looks quickbar" }
+          - { os: macos-15, build: "53291831613", group: "setup themes looks quickbar" }
+          - { os: macos-26, build: "53291831613", group: "lasttab lasttabtop newtab peek settings smoothsaver smoothplain smoothhover" }
+          - { os: macos-15, build: "53291831613", group: "ads setupsync nokeys icons" }
+          - { os: macos-15, build: "53291831613", group: "SYNC" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -152,6 +154,7 @@ jobs:
         with: { name: "mac-shots-${{ strategy.job-index }}", path: ~/shots, retention-days: 3 }
   # The same for a friend with a Mac: version 1, used a little, then the new app put in its place.
   upgrade-mac:
+    if: false
     strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -160,14 +163,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: Wren-mac, path: ready, run-id: "53015104476", github-token: "${{ github.token }}" }
+        with: { name: Wren-mac, path: ready, run-id: "53291831613", github-token: "${{ github.token }}" }
       - run: |
-          python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
+          python3 -m pip install --quiet --break-system-packages websocket-client pillow cryptography pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
           gh release download v0.1.0-test1 -p '*.dmg' -D old
           ls ready old
           put() { hdiutil attach -nobrowse -mountpoint /tmp/w "$1"/*.dmg >/dev/null; rm -rf /Applications/Wren.app; cp -R /tmp/w/Wren.app /Applications/; hdiutil detach /tmp/w >/dev/null
             echo "installed: $(defaults read /Applications/Wren.app/Contents/Info CFBundleShortVersionString)"; }
-          for pair in upgrade keychain; do
+          for pair in upgrade icons keychain; do
             export WREN_PROFILE="$HOME/friend-$pair"
             [ $pair = keychain ] && export REAL_KEYCHAIN=1
             put old;   python3 see.py ${pair}old /Applications/Wren.app "$HOME/shots" || echo "FAIL ${pair}old stopped early"; pkill -x Wren || true; sleep 3
@@ -184,7 +187,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: mac-progress, path: save, run-id: "53015104476", github-token: "${{ github.token }}", repository: "${{ github.repository }}" }
+        with: { name: mac-progress, path: save, run-id: "53291831613", github-token: "${{ github.token }}", repository: "${{ github.repository }}" }
       - shell: bash
         run: |
           mkdir names; zstd -dc save/src.tar.zst | tar -C names --strip-components=3 --wildcards -xf - 'src/out/Default/Wren*.unstripped'
@@ -205,10 +208,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: Wren-mac, path: old, run-id: "52701752944", github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@v4
-        with: { name: Wren-mac, path: new, run-id: "53015104476", github-token: "${{ github.token }}" }
+        with: { name: Wren-mac, path: new, run-id: "53291831613", github-token: "${{ github.token }}" }
       - run: |
           hdiutil attach -nobrowse -mountpoint /tmp/w old/*.dmg >/dev/null; cp -R /tmp/w/Wren.app /Applications/; hdiutil detach /tmp/w >/dev/null
-          python3 -m pip install --quiet --break-system-packages websocket-client pillow pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
+          python3 -m pip install --quiet --break-system-packages websocket-client pillow cryptography pyobjc-framework-Quartz pyobjc-framework-ApplicationServices
           cp new/Wren-0.22.7.4-mac-arm64.dmg updates/
           python3 update_test.py /Applications/Wren.app "$HOME/shots" updates 0.22.7.3 0.22.7.4
           codesign --verify --deep --strict /Applications/Wren.app && echo "PASS the updated app's signature is whole" || echo "FAIL the updated app's signature is broken"

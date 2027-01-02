@@ -1307,6 +1307,75 @@ def case_ads():
     shot("1-ad-page")
 
 
+def pretend_google():
+    """Gmail as it is: its public page for who isn't signed in, the inbox for who is. Returns the switches that lead to it."""
+    import datetime, ssl, threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048); name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "test")]); day = datetime.datetime(2026, 1, 1)
+    cert = x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1).not_valid_before(day).not_valid_after(day + datetime.timedelta(3650)).add_extension(x509.SubjectAlternativeName([x509.DNSName("*.google.com")]), False).sign(key, hashes.SHA256())
+    pem = os.path.join(tempfile.mkdtemp(), "test.pem")
+    open(pem, "wb").write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()) + cert.public_bytes(serialization.Encoding.PEM))
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            mail = self.headers.get("Host", "").startswith("mail."); known = "signed=1" in (self.headers.get("Cookie") or "")
+            if mail and self.path == "/" and not known:
+                self.send_response(302); self.send_header("Location", "https://workspace.google.com/intl/en-US/gmail/"); self.send_header("Content-Length", "0"); self.end_headers(); return
+            text = (b"<title>Inbox</title>Inbox" if known else b"<title>Signing in</title>") if mail else b"<title>Gmail for everyone</title>Public page"
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(text)))
+            if self.path == "/signin": self.send_header("Set-Cookie", "signed=1; Path=/; Secure")
+            self.end_headers(); self.wfile.write(text)
+        def log_message(self, *a): pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Page); context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); context.load_cert_chain(pem)
+    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False); threading.Thread(target=server.serve_forever, daemon=True).start()
+    return ["--ignore-certificate-errors", "--host-resolver-rules=" + ", ".join(f"MAP {h}.google.com 127.0.0.1:{server.server_port}" for h in ("mail", "workspace"))]
+
+
+def saved_pins():
+    for name in ("Secure Preferences", "Preferences"):
+        try: pins = json.load(open(os.path.join(PROFILE, "Default", name), encoding="utf-8")).get("pinned_tabs")
+        except Exception: pins = None
+        if pins: return [p["url"] for p in pins]
+    return []
+
+
+def gmail_from_setup():
+    """Chooses Gmail in setup before anyone signed in, as a new person does."""
+    start(None, first_run=True, switches=pretend_google()); time.sleep(8)
+    if not find("chrome://setup"): open_tab("chrome://setup", 6)
+    js("chrome://setup", "location.href = 'chrome://setup/?step=4'; 1"); time.sleep(4)
+    say(press("Gmail", 0.6), "setup offers Gmail", heading())
+    press("Continue"); press("Continue"); press("Not now", 0.4); press("Start browsing", 5)
+    say(wait_for(lambda: bool(find("workspace.google.com")), bool, 15), "signed out, Gmail shows its public page", pages())
+
+
+def case_icons():
+    """Gmail chosen in setup before anyone signed in: its icon stays Gmail's, and shows the inbox after signing in."""
+    gmail_from_setup()
+    pins = wait_for(saved_pins, bool, 20); say(pins == ["https://mail.google.com/"], "the icon keeps Gmail's own address", pins)
+    open_tab("about:blank", 2); activate("workspace.google.com"); time.sleep(3)
+    say(bool(find("workspace.google.com")), "still signed out, it shows the public page again", pages())
+    open_tab("https://mail.google.com/signin", 3); activate("workspace.google.com")
+    inbox = wait_for(lambda: [t["title"] for t in targets() if t["url"] == "https://mail.google.com/"], lambda r: r == ["Inbox"], 12)
+    say(inbox == ["Inbox"], "signed in, a click on the icon opens the inbox", [inbox, pages()]); shot("1-inbox")
+    say(saved_pins() == ["https://mail.google.com/"], "and the icon is still Gmail's", saved_pins())
+
+
+def case_iconsold():
+    """Test version 1 saves the public page for the icon."""
+    gmail_from_setup()
+    pins = wait_for(saved_pins, bool, 20); say(pins == ["https://workspace.google.com/intl/en-US/gmail/"], "the older Wren keeps the public page", pins)
+
+
+def case_iconsnew():
+    """The new Wren, opened on what the older one left."""
+    say("workspace.google.com" in str(saved_pins()), "the older Wren left the public page", saved_pins())
+    start("about:blank", switches=pretend_google())
+    pins = wait_for(saved_pins, lambda p: "mail." in str(p), 30); say(pins == ["https://mail.google.com/"], "the icon is Gmail's again", pins)
+
+
 def case_setupsync():
     """Setup's last step offers other devices, and opens their page when chosen."""
     start(None, first_run=True, switches=["--wren-sync-test-server=http://127.0.0.1:9"])
