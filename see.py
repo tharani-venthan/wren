@@ -1365,7 +1365,19 @@ def case_icons():
 
 def case_iconsold():
     """Test version 1 saves the public page for the icon."""
-    gmail_from_setup()
+    start(None, first_run=True, switches=pretend_google()); time.sleep(8)
+    if not find("chrome://setup"): open_tab("chrome://setup", 6)
+    page = lambda: str(js("chrome://setup", "document.querySelector('.onboarding-page.visible')?.innerText"))
+    wait_for(page, lambda t: "Starting fresh" in t, 20); press("Starting fresh", 0.6); press("Continue")
+    for _ in range(3):  # a theme, where to search, then the apps
+        if "Gmail" in page(): break
+        press("Continue")
+    press("Gmail", 0.6); press("Continue")
+    if "default browser" in page():  # never the default on the computer that runs this
+        press("No", 0.6)
+        if js("chrome://setup", f"{button('No')}.ariaPressed") != "true": raise SystemExit("couldn't say no to being the default browser")
+        press("Continue")
+    press("Start browsing", 5)
     pins = wait_for(saved_pins, bool, 20); say(pins == ["https://workspace.google.com/intl/en-US/gmail/"], "the older Wren keeps the public page", pins)
 
 

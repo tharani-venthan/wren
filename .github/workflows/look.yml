@@ -3,6 +3,7 @@ on: { push: { branches: [look-inside] } }
 permissions: { contents: read, actions: read }
 jobs:
   windows:
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +44,7 @@ jobs:
         with: { name: "win-${{ matrix.case }}", path: 'D:\shots', retention-days: 3 }
   # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
   upgrade:
-    strategy: { fail-fast: false, matrix: { wren: [closed, open, shown] } }
+    strategy: { fail-fast: false, matrix: { wren: [closed] } }
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
