@@ -86,6 +86,9 @@ internal class Dropbox(private val token: String) : Cloud {
             .addQueryParameter("response_type", "code")
             .addQueryParameter("redirect_uri", RETURN_ADDRESS)
             .addQueryParameter("token_access_type", "offline")
+            // Only what Wren uses. Without this Dropbox asks for everything ticked for the app,
+            // and a team permission shuts out people with a personal account.
+            .addQueryParameter("scope", "files.metadata.read files.content.read files.content.write")
             .addQueryParameter("code_challenge", text(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray())))
             .addQueryParameter("code_challenge_method", "S256")
             .addQueryParameter("state", state)

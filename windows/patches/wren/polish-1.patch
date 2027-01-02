@@ -1785,7 +1785,21 @@
  
 --- a/chrome/browser/ui/tabs/helium_pins_service.cc
 +++ b/chrome/browser/ui/tabs/helium_pins_service.cc
-@@ -248,9 +248,82 @@
+@@ -193,6 +193,13 @@
+     pins_ = PinList::FromPref(prefs_->GetList(prefs::kPinnedTabs));
+     unclaimed_migrated_pins_ = pins_.migrated_ids();
+ 
++    // Pins that setup made before anyone was signed in.
++    for (Pin& pin : pins_) {
++      if (const GURL app = GetAppOfSignedOutPage(pin.url); app.is_valid()) {
++        pin.url = app;
++      }
++    }
++
+     // Lists migrated by PinList::FromPref() are saved right away.
+     if (pins_.ToPref() != prefs_->GetList(prefs::kPinnedTabs)) {
+       SavePins();
+@@ -248,7 +255,80 @@
    SavePins();
    for (HeliumPinsTabController* controller : GetPinCopies(id)) {
      UpdateCopyPinnedUrl(controller, url);
@@ -1801,9 +1815,9 @@
 +  std::vector<std::pair<std::string, GURL>> pins;
 +  for (const Pin& pin : pins_) {
 +    pins.emplace_back(pin.id, pin.url);
-   }
++  }
 +  return pins;
- }
++}
 +
 +void HeliumPinsService::SetSharedPins(
 +    const std::vector<std::pair<std::string, GURL>>& pins) {
@@ -1812,7 +1826,7 @@
 +  if (!current || *current == pins) {
 +    return;
 +  }
- 
++
 +  for (const auto& [id, url] : *current) {
 +    if (!std::ranges::contains(pins, id,
 +                               &std::pair<std::string, GURL>::first)) {
@@ -1830,7 +1844,7 @@
 +    pin.id = id;
 +    pin.url = url;
 +    next.insert(next.end(), std::move(pin));
-+  }
+   }
 +
 +  // Pins that share a split have to stay next to each other.
 +  std::map<std::string, std::pair<size_t, size_t>> splits;
@@ -1863,11 +1877,9 @@
 +    }
 +  }
 +  ScheduleReconcileOthers(nullptr);
-+}
-+
+ }
+ 
  void HeliumPinsService::OnBrowserCreated(BrowserWindowInterface* browser) {
-   if (!IsSyncedBrowser(browser)) {
-     return;
 --- a/chrome/browser/ui/tabs/helium_pins_service.h
 +++ b/chrome/browser/ui/tabs/helium_pins_service.h
 @@ -9,6 +9,7 @@
@@ -1892,6 +1904,146 @@
    // KeyedService:
    void Shutdown() override;
  
+--- a/chrome/browser/ui/tabs/helium_pins_tab_controller.cc
++++ b/chrome/browser/ui/tabs/helium_pins_tab_controller.cc
+@@ -156,12 +156,23 @@
+ }
+ 
+ void HeliumPinsTabController::OnDidActivate(tabs::TabInterface* tab) {
++  content::NavigationController& controller =
++      tab->GetContents()->GetController();
+   if (!return_on_activation_) {
++    // An app that sent the pin to another site, because nobody was signed in
++    // yet, gets another try. With a single entry the tab went nowhere since.
++    if (SendsSignedOutElsewhere(pinned_url_) && !controller.NeedsReload() &&
++        !controller.GetPendingEntry() && controller.GetEntryCount() == 1 &&
++        IsOutsidePin(tab, GetPinnableUrl(tab->GetContents()))) {
++      // In place of the page, so that it can try again after that too.
++      content::NavigationController::LoadURLParams params(pinned_url_);
++      params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
++      params.should_replace_current_entry = true;
++      controller.LoadURLWithParams(params);
++    }
+     return;
+   }
+ 
+-  content::NavigationController& controller =
+-      tab->GetContents()->GetController();
+   if (controller.NeedsReload()) {
+     ReturnToPinnedUrl();
+   } else if (controller.GetPendingEntryIndex() == -1) {
+@@ -205,6 +216,12 @@
+   }
+ 
+   content::WebContents* const contents = handle->GetWebContents();
++  // Signed out, e.g. Gmail goes to its public page. The pin stays Gmail's.
++  if (SendsSignedOutElsewhere(pinned_url_) &&
++      IsOutsidePin(&tab(), GetPinnableUrl(contents))) {
++    return;
++  }
++
+   HeliumPinsService* const service = PinnedTabServiceFactory::GetForProfile(
+       Profile::FromBrowserContext(contents->GetBrowserContext()));
+   if (service) {
+--- a/chrome/browser/ui/tabs/helium_pins_util.cc
++++ b/chrome/browser/ui/tabs/helium_pins_util.cc
+@@ -7,8 +7,12 @@
+ #include <algorithm>
+ #include <optional>
+ #include <set>
++#include <string>
++#include <string_view>
+ #include <utility>
+ 
++#include "base/containers/fixed_flat_map.h"
++#include "base/containers/fixed_flat_set.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/memory/weak_ptr.h"
+@@ -39,8 +43,10 @@
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_user_data.h"
+ #include "content/public/common/url_constants.h"
++#include "net/base/url_util.h"
+ #include "url/gurl.h"
+ #include "url/origin.h"
++#include "url/url_constants.h"
+ 
+ namespace helium_pins {
+ 
+@@ -326,6 +332,54 @@
+          page_url.SchemeIsHTTPOrHTTPS() &&
+          !url::Origin::Create(GetPageUrl(controller->pinned_url()))
+               .IsSameOriginWith(page_url);
++}
++
++bool SendsSignedOutElsewhere(const GURL& url) {
++  static constexpr auto kHosts = base::MakeFixedFlatSet<std::string_view>({
++      "app.slack.com",
++      "calendar.google.com",
++      "docs.google.com",
++      "drive.google.com",
++      "mail.google.com",
++      "outlook.office.com",
++  });
++  return url.SchemeIs(url::kHttpsScheme) && kHosts.contains(url.host());
++}
++
++GURL GetAppOfSignedOutPage(const GURL& url) {
++  if (!url.SchemeIs(url::kHttpsScheme)) {
++    return GURL();
++  }
++
++  if (url.host() == "workspace.google.com") {
++    // With or without a language first, e.g. /intl/en-US/gmail/.
++    static constexpr auto kPages =
++        base::MakeFixedFlatMap<std::string_view, std::string_view>({
++            {"/gmail/", "https://mail.google.com/"},
++            {"/products/calendar/", "https://calendar.google.com/"},
++            {"/products/docs/", "https://docs.google.com/"},
++            {"/products/drive/", "https://drive.google.com/"},
++        });
++    std::string_view path = url.path();
++    if (path.starts_with("/intl/")) {
++      const size_t end = path.find('/', 6);
++      path = end == std::string_view::npos ? std::string_view()
++                                           : path.substr(end);
++    }
++    const auto it = kPages.find(path);
++    return it == kPages.end() ? GURL() : GURL(it->second);
++  }
++
++  // Google's sign-in page knows where it goes on to.
++  std::string next;
++  if (url.host() == "accounts.google.com" &&
++      net::GetValueForKeyInQuery(url, "continue", &next)) {
++    const GURL app(next);
++    if (app.DomainIs("google.com") && SendsSignedOutElsewhere(app)) {
++      return app.GetWithEmptyPath();
++    }
++  }
++  return GURL();
+ }
+ 
+ std::vector<tabs::TabHandle> HandleUserClosingTabs(
+--- a/chrome/browser/ui/tabs/helium_pins_util.h
++++ b/chrome/browser/ui/tabs/helium_pins_util.h
+@@ -66,6 +66,15 @@
+ // another app.
+ bool IsOutsidePin(tabs::TabInterface* tab, const GURL& url);
+ 
++// Returns whether url is a web app that sends people who aren't signed in to
++// another site, e.g. Gmail to its public page. A pin keeps the app's own URL
++// then.
++bool SendsSignedOutElsewhere(const GURL& url);
++
++// Returns the app that url is the signed-out page of, e.g. Gmail for its public
++// page, or an empty URL. Pins made in setup used to keep the signed-out page.
++GURL GetAppOfSignedOutPage(const GURL& url);
++
+ // Handles the user closing tab_handles in browser: persistent pins and
+ // their split partners are hibernated instead. When the active tab goes away,
+ // a loaded tab takes its place. If none is left, hibernating the last loaded
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
 @@ -17,6 +17,7 @@
@@ -7930,7 +8082,7 @@
 +#endif  // CHROME_BROWSER_UI_WEBUI_SETTINGS_WREN_DEVICES_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/wren_sync/wren_dropbox.cc
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,476 @@
 +// Copyright 2026 The Wren Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -8106,6 +8258,11 @@
 +           {"response_type", "code"},
 +           {"redirect_uri", kReturnAddress},
 +           {"token_access_type", "offline"},
++           // Only what Wren uses. Without this Dropbox asks for everything
++           // ticked for the app, and a team permission shuts out people with a
++           // personal account.
++           {"scope",
++            "files.metadata.read files.content.read files.content.write"},
 +           {"code_challenge", challenge},
 +           {"code_challenge_method", "S256"},
 +           {"state", sign_in.state}}) {

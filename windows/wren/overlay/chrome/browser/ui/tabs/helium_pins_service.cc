@@ -193,6 +193,13 @@ HeliumPinsService::HeliumPinsService(Profile* profile,
     pins_ = PinList::FromPref(prefs_->GetList(prefs::kPinnedTabs));
     unclaimed_migrated_pins_ = pins_.migrated_ids();
 
+    // Pins that setup made before anyone was signed in.
+    for (Pin& pin : pins_) {
+      if (const GURL app = GetAppOfSignedOutPage(pin.url); app.is_valid()) {
+        pin.url = app;
+      }
+    }
+
     // Lists migrated by PinList::FromPref() are saved right away.
     if (pins_.ToPref() != prefs_->GetList(prefs::kPinnedTabs)) {
       SavePins();

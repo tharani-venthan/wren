@@ -173,6 +173,11 @@ Dropbox::SignIn Dropbox::NewSignIn() {
            {"response_type", "code"},
            {"redirect_uri", kReturnAddress},
            {"token_access_type", "offline"},
+           // Only what Wren uses. Without this Dropbox asks for everything
+           // ticked for the app, and a team permission shuts out people with a
+           // personal account.
+           {"scope",
+            "files.metadata.read files.content.read files.content.write"},
            {"code_challenge", challenge},
            {"code_challenge_method", "S256"},
            {"state", sign_in.state}}) {
