@@ -44,7 +44,8 @@ jobs:
         with: { name: "win-${{ matrix.case }}", path: 'D:\shots', retention-days: 3 }
   # A friend's computer: test version 1 from the download page, used a little, then the new one on top.
   upgrade:
-    strategy: { fail-fast: false, matrix: { wren: [closed] } }
+    if: false
+    strategy: { fail-fast: false, matrix: { wren: [closed, open, shown] } }
     runs-on: windows-2025
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
@@ -115,7 +116,6 @@ jobs:
         with: { name: win-UPDATE, path: 'D:\shots', retention-days: 3 }
   # GitHub is often short of Macs, so one Mac runs a whole group of cases in turn.
   mac:
-    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -155,7 +155,6 @@ jobs:
         with: { name: "mac-shots-${{ strategy.job-index }}", path: ~/shots, retention-days: 3 }
   # The same for a friend with a Mac: version 1, used a little, then the new app put in its place.
   upgrade-mac:
-    if: false
     strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
